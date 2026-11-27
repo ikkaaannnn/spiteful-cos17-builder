@@ -55,7 +55,7 @@ jobs:
       THINLTO: ${{ inputs.thinlto != '' && inputs.thinlto || 'true' }}
       CREATE_RELEASE: ${{ inputs.create_release != '' && inputs.create_release || 'false' }}
       ZRAM_LZ4_DEFAULT: "true"
-      LOCALVERSION_TAG: "-Spiteful-COS17-v4"
+      LOCALVERSION_TAG: "-Spiteful-COS17-v5"
       KBUILD_BUILD_USER: "cos17"
       KBUILD_BUILD_HOST: "spiteful"
       ARCH: "arm64"
@@ -182,6 +182,9 @@ jobs:
             echo "ERROR: kernel.release contains '/': ${KREL}" >&2
             exit 1
           fi
+          grep -Eq " (tracefs_initialized|tracefs_create_file)$" out/System.map
+          grep -Eq " __tracepoint_gpu_mem_total$" out/System.map
+          echo "Verified tracefs and __tracepoint_gpu_mem_total present in System.map"
 
       - name: Package AnyKernel3 flashable zip
         run: |
@@ -189,11 +192,11 @@ jobs:
           rm -rf AnyKernel3/.git AnyKernel3/README.md AnyKernel3/modules AnyKernel3/patch AnyKernel3/ramdisk
 
           if [ "${KERNEL_BRANCH}" = "staging-buildout" ]; then
-            KSTR="Spiteful-COS17 v4 (tbyool ${SHORT_SHA} | BakaSU + SuSFS v2.4.0 + NoMount)"
-            ZIP_NAME="Spiteful_COS17_v4_sweet_BakaSU_SuSFS_NoMount_${BUILD_DATE}_${SHORT_SHA}.zip"
+            KSTR="Spiteful-COS17 v5 (tbyool ${SHORT_SHA} | BakaSU + SuSFS v2.4.0 + NoMount)"
+            ZIP_NAME="Spiteful_COS17_v5_sweet_BakaSU_SuSFS_NoMount_${BUILD_DATE}_${SHORT_SHA}.zip"
           else
-            KSTR="Spiteful-COS17 v4 (tbyool ${KERNEL_BRANCH} ${SHORT_SHA})"
-            ZIP_NAME="Spiteful_COS17_v4_sweet_${KERNEL_BRANCH//\//_}_${BUILD_DATE}_${SHORT_SHA}.zip"
+            KSTR="Spiteful-COS17 v5 (tbyool ${KERNEL_BRANCH} ${SHORT_SHA})"
+            ZIP_NAME="Spiteful_COS17_v5_sweet_${KERNEL_BRANCH//\//_}_${BUILD_DATE}_${SHORT_SHA}.zip"
           fi
 
           cp "${GITHUB_WORKSPACE}/anykernel/anykernel.sh" AnyKernel3/anykernel.sh
@@ -245,8 +248,8 @@ jobs:
         if: ${{ env.CREATE_RELEASE == 'true' }}
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: cos17-v4-${{ env.BUILD_DATE }}-${{ env.SHORT_SHA }}
-          name: Spiteful COS17 v4 (${{ env.SHORT_SHA }})
+          tag_name: cos17-v5-${{ env.BUILD_DATE }}-${{ env.SHORT_SHA }}
+          name: Spiteful COS17 v5 (${{ env.SHORT_SHA }})
           body_path: release_out/build_info.txt
           files: |
             release_out/${{ env.ZIP_NAME }}

@@ -7,7 +7,7 @@ set -euo pipefail
 
 USE_PSI="${USE_PSI:-true}"
 ZRAM_LZ4_DEFAULT="${ZRAM_LZ4_DEFAULT:-true}"
-LOCALVERSION_TAG="${LOCALVERSION_TAG:--Spiteful-COS17-v4}"
+LOCALVERSION_TAG="${LOCALVERSION_TAG:--Spiteful-COS17-v5}"
 THINLTO="${THINLTO:-true}"
 KERNEL_BRANCH="${KERNEL_BRANCH:-staging-buildout}"
 
@@ -23,9 +23,10 @@ fi
 
 echo "==> Applying ColorOS 17 compatibility config adjustments..."
 
-# Preserve Stock/VantomKernel encryption & F2FS statfs support, and keep uname -r free of '/'
-# Enable tickless idle (NO_HZ_IDLE) for deep C2 rail-pc sleep, RCU NOCB offload, and
-# keep background foreground-services on Little cores (0-5) while top-app keeps 0-7.
+# Preserve Stock/VantomKernel encryption & F2FS statfs support, keep uname -r free of '/',
+# enable tickless idle (NO_HZ_IDLE) for deep C2 rail-pc sleep, RCU NOCB offload,
+# keep background foreground-services on Little cores (0-5) while top-app keeps 0-7,
+# and enable minimal tracefs + gpu_mem_total tracing (heavy tracers disabled).
 scripts/config --file "${CFG}" \
   --enable EXT4_ENCRYPTION \
   --enable F2FS_STAT_FS \
@@ -39,7 +40,28 @@ scripts/config --file "${CFG}" \
   --enable RCU_NOCB_CPU \
   --enable RCU_FAST_NO_HZ \
   --set-str CPUSET_FG "0-5" \
-  --set-str CPUSET_FOREGROUND_WINDOW "0-5"
+  --set-str CPUSET_FOREGROUND_WINDOW "0-5" \
+  --enable FTRACE \
+  --enable TRACING \
+  --enable EVENT_TRACING \
+  --enable TRACE_GPU_MEM \
+  --enable BPF_EVENTS \
+  --disable STRIPPED_BPF_TRACE \
+  --enable DISABLE_TRACE_PRINTK \
+  --disable FUNCTION_TRACER \
+  --disable FUNCTION_GRAPH_TRACER \
+  --disable DYNAMIC_FTRACE \
+  --disable IRQSOFF_TRACER \
+  --disable PREEMPT_TRACER \
+  --disable SCHED_TRACER \
+  --disable HWLAT_TRACER \
+  --disable FTRACE_SYSCALLS \
+  --disable TRACER_SNAPSHOT \
+  --disable STACK_TRACER \
+  --disable BLK_DEV_IO_TRACE \
+  --disable KPROBE_EVENTS \
+  --disable UPROBE_EVENTS \
+  --disable FTRACE_STARTUP_TEST
 
 # Disable LOCALVERSION_AUTO/SHA if desired? Keep upstream behavior unless overridden,
 # LOCALVERSION tag still identifies the COS17 build clearly.
@@ -149,6 +171,15 @@ assert_cfg "CONFIG_RCU_NOCB_CPU=y"
 assert_cfg "CONFIG_RCU_FAST_NO_HZ=y"
 assert_cfg 'CONFIG_CPUSET_FG="0-5"'
 assert_cfg 'CONFIG_CPUSET_FOREGROUND_WINDOW="0-5"'
+
+# TraceFS & gpu_mem_total tracepoint (prevents gpuservice 30s GpuMem::initialize stall -> PreCacheService SIGSEGV)
+assert_cfg "CONFIG_FTRACE=y"
+assert_cfg "CONFIG_TRACING=y"
+assert_cfg "CONFIG_EVENT_TRACING=y"
+assert_cfg "CONFIG_TRACE_GPU_MEM=y"
+assert_cfg "CONFIG_BPF_EVENTS=y"
+assert_disabled "CONFIG_STRIPPED_BPF_TRACE"
+assert_disabled "CONFIG_FUNCTION_TRACER"
 
 # ZRAM default compressor
 if [[ "${ZRAM_LZ4_DEFAULT}" == "true" ]]; then

@@ -55,7 +55,7 @@ jobs:
       THINLTO: ${{ inputs.thinlto != '' && inputs.thinlto || 'true' }}
       CREATE_RELEASE: ${{ inputs.create_release != '' && inputs.create_release || 'false' }}
       ZRAM_LZ4_DEFAULT: "true"
-      LOCALVERSION_TAG: "-Spiteful-COS17"
+      LOCALVERSION_TAG: "-Spiteful-COS17-v2"
       KBUILD_BUILD_USER: "cos17"
       KBUILD_BUILD_HOST: "spiteful"
       ARCH: "arm64"
@@ -143,6 +143,9 @@ jobs:
       - name: Configure and patch kernel for ColorOS 17
         working-directory: kernel
         run: |
+          python3 "${GITHUB_WORKSPACE}/scripts/apply_source_patches.py"
+          git diff -- drivers/block/zram/zram_drv.c || true
+          if [ -d KernelSU ]; then git -C KernelSU diff -- kernel/hook/lsm_hooks.c || true; fi
           make O=out sweet_defconfig
           bash "${GITHUB_WORKSPACE}/scripts/apply_cos17_patches.sh"
 
@@ -158,6 +161,12 @@ jobs:
             test -s "$f"
             ls -lh "$f"
           done
+          KREL=$(cat out/include/config/kernel.release)
+          echo "kernel.release=${KREL}"
+          if [[ "${KREL}" == *"/"* ]]; then
+            echo "ERROR: kernel.release contains '/': ${KREL}" >&2
+            exit 1
+          fi
 
       - name: Package AnyKernel3 flashable zip
         run: |
@@ -165,11 +174,11 @@ jobs:
           rm -rf AnyKernel3/.git AnyKernel3/README.md AnyKernel3/modules AnyKernel3/patch AnyKernel3/ramdisk
 
           if [ "${KERNEL_BRANCH}" = "staging-buildout" ]; then
-            KSTR="Spiteful-COS17 (tbyool ${SHORT_SHA} | BakaSU + SuSFS v2.4.0 + NoMount)"
-            ZIP_NAME="Spiteful_COS17_sweet_BakaSU_SuSFS_NoMount_${BUILD_DATE}_${SHORT_SHA}.zip"
+            KSTR="Spiteful-COS17 v2 (tbyool ${SHORT_SHA} | BakaSU + SuSFS v2.4.0 + NoMount)"
+            ZIP_NAME="Spiteful_COS17_v2_sweet_BakaSU_SuSFS_NoMount_${BUILD_DATE}_${SHORT_SHA}.zip"
           else
-            KSTR="Spiteful-COS17 (tbyool ${KERNEL_BRANCH} ${SHORT_SHA})"
-            ZIP_NAME="Spiteful_COS17_sweet_${KERNEL_BRANCH//\//_}_${BUILD_DATE}_${SHORT_SHA}.zip"
+            KSTR="Spiteful-COS17 v2 (tbyool ${KERNEL_BRANCH} ${SHORT_SHA})"
+            ZIP_NAME="Spiteful_COS17_v2_sweet_${KERNEL_BRANCH//\//_}_${BUILD_DATE}_${SHORT_SHA}.zip"
           fi
 
           cp "${GITHUB_WORKSPACE}/anykernel/anykernel.sh" AnyKernel3/anykernel.sh
@@ -221,8 +230,8 @@ jobs:
         if: ${{ env.CREATE_RELEASE == 'true' }}
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: cos17-${{ env.BUILD_DATE }}-${{ env.SHORT_SHA }}
-          name: Spiteful COS17 (${{ env.SHORT_SHA }})
+          tag_name: cos17-v2-${{ env.BUILD_DATE }}-${{ env.SHORT_SHA }}
+          name: Spiteful COS17 v2 (${{ env.SHORT_SHA }})
           body_path: release_out/build_info.txt
           files: |
             release_out/${{ env.ZIP_NAME }}

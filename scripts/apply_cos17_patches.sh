@@ -7,7 +7,7 @@ set -euo pipefail
 
 USE_PSI="${USE_PSI:-true}"
 ZRAM_LZ4_DEFAULT="${ZRAM_LZ4_DEFAULT:-true}"
-LOCALVERSION_TAG="${LOCALVERSION_TAG:--Spiteful-COS17}"
+LOCALVERSION_TAG="${LOCALVERSION_TAG:--Spiteful-COS17-v2}"
 THINLTO="${THINLTO:-true}"
 KERNEL_BRANCH="${KERNEL_BRANCH:-staging-buildout}"
 
@@ -23,10 +23,12 @@ fi
 
 echo "==> Applying ColorOS 17 compatibility config adjustments..."
 
-# Preserve Stock/VantomKernel encryption & F2FS statfs support
+# Preserve Stock/VantomKernel encryption & F2FS statfs support, and keep uname -r free of '/'
 scripts/config --file "${CFG}" \
   --enable EXT4_ENCRYPTION \
   --enable F2FS_STAT_FS \
+  --disable LOCALVERSION_SHA \
+  --disable LOCALVERSION_AUTO \
   --set-str LOCALVERSION "${LOCALVERSION_TAG}"
 
 # Disable LOCALVERSION_AUTO/SHA if desired? Keep upstream behavior unless overridden,
@@ -123,6 +125,10 @@ if [[ "${USE_PSI}" == "true" ]]; then
   assert_cfg "CONFIG_PSI=y"
   assert_disabled "CONFIG_ANDROID_SIMPLE_LMK"
 fi
+
+# Keep uname -r clean without '/' from LOCALVERSION_SHA
+assert_disabled "CONFIG_LOCALVERSION_SHA"
+assert_disabled "CONFIG_LOCALVERSION_AUTO"
 
 # ZRAM default compressor
 if [[ "${ZRAM_LZ4_DEFAULT}" == "true" ]]; then

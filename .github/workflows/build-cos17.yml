@@ -1,0 +1,229 @@
+name: Build Spiteful Kernel for ColorOS 17
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      kernel_branch:
+        description: "tbyool kernel branch"
+        required: true
+        default: "staging-buildout"
+        type: string
+      toolchain:
+        description: "Clang toolchain"
+        required: true
+        default: "aosp-clang"
+        type: choice
+        options:
+          - aosp-clang
+          - neutron-clang
+      use_psi:
+        description: "Enable CONFIG_PSI for Android 17 lmkd (disables ANDROID_SIMPLE_LMK)"
+        required: true
+        default: true
+        type: boolean
+      include_dtbo:
+        description: "Include dtbo.img inside AnyKernel3 zip (false preserves stock ColorOS 17 dtbo)"
+        required: true
+        default: false
+        type: boolean
+      thinlto:
+        description: "Enable Clang ThinLTO"
+        required: true
+        default: true
+        type: boolean
+      create_release:
+        description: "Publish a GitHub Release with the built zip"
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    env:
+      KERNEL_BRANCH: ${{ inputs.kernel_branch || 'staging-buildout' }}
+      TOOLCHAIN: ${{ inputs.toolchain || 'aosp-clang' }}
+      USE_PSI: ${{ inputs.use_psi != '' && inputs.use_psi || 'true' }}
+      INCLUDE_DTBO: ${{ inputs.include_dtbo != '' && inputs.include_dtbo || 'false' }}
+      THINLTO: ${{ inputs.thinlto != '' && inputs.thinlto || 'true' }}
+      CREATE_RELEASE: ${{ inputs.create_release != '' && inputs.create_release || 'false' }}
+      ZRAM_LZ4_DEFAULT: "true"
+      LOCALVERSION_TAG: "-Spiteful-COS17"
+      KBUILD_BUILD_USER: "cos17"
+      KBUILD_BUILD_HOST: "spiteful"
+      ARCH: "arm64"
+      SUBARCH: "arm64"
+      CROSS_COMPILE: "aarch64-linux-gnu-"
+      CROSS_COMPILE_COMPAT: "arm-linux-gnueabi-"
+      LD: "ld.lld"
+      LLVM: "1"
+      LLVM_IAS: "1"
+
+    steps:
+      - name: Check disk space and free space if needed
+        run: |
+          df -h
+          FREE_GB=$(df -BG --output=avail "$GITHUB_WORKSPACE" | tail -n 1 | tr -dc '0-9')
+          if [ "${FREE_GB}" -lt 20 ]; then
+            echo "Free space (${FREE_GB}G) < 20G, removing unused runner SDKs..."
+            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost || true
+            df -h
+          fi
+
+      - name: Checkout builder repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc build-essential bison flex zip unzip p7zip-full curl git wget \
+            libssl-dev libelf-dev zstd lld python3 python-is-python3 cpio kmod xz-utils jq
+
+      - name: Clone tbyool sm6150 kernel source
+        run: |
+          git clone --depth=1 --recurse-submodules --shallow-submodules \
+            -b "${KERNEL_BRANCH}" \
+            https://github.com/tbyool/android_kernel_xiaomi_sm6150.git kernel
+          if [ -d "kernel/KernelSU/.git" ] || [ -f "kernel/KernelSU/.git" ]; then
+            git -C kernel/KernelSU fetch --tags --unshallow || true
+          fi
+          SHORT_SHA=$(git -C kernel rev-parse --short=8 HEAD)
+          BUILD_DATE=$(date -u '+%Y%m%d-%H%M')
+          echo "SHORT_SHA=${SHORT_SHA}" >> "$GITHUB_ENV"
+          echo "BUILD_DATE=${BUILD_DATE}" >> "$GITHUB_ENV"
+          echo "Kernel commit: ${SHORT_SHA} (branch: ${KERNEL_BRANCH})"
+
+      - name: Download Clang toolchain
+        run: |
+          mkdir -p "${GITHUB_WORKSPACE}/clang"
+          AUTH_HEADER="Authorization: Bearer ${{ github.token }}"
+          if [ "${TOOLCHAIN}" = "neutron-clang" ]; then
+            echo "Fetching latest Neutron Clang release..."
+            CLANG_URL=$(curl -fsSL -H "${AUTH_HEADER}" \
+              https://api.github.com/repos/Neutron-Toolchains/clang-build-catalogue/releases/latest \
+              | jq -r '.assets[] | select(.name | test("neutron-clang-.*\\.tar\\.zst$")) | .browser_download_url' \
+              | head -n 1)
+            test -n "${CLANG_URL}"
+            curl -fL -o clang.tar.zst "${CLANG_URL}"
+            tar -I zstd -xf clang.tar.zst -C "${GITHUB_WORKSPACE}/clang"
+            rm -f clang.tar.zst
+          else
+            echo "Fetching latest AOSP Clang mirror release..."
+            CLANG_URL=$(curl -fsSL -H "${AUTH_HEADER}" \
+              https://api.github.com/repos/bachnxuan/aosp_clang_mirror/releases/latest \
+              | jq -r '.assets[] | select(.name | test("clang-.*\\.tar\\.gz$")) | .browser_download_url' \
+              | head -n 1)
+            test -n "${CLANG_URL}"
+            curl -fL -o clang.tar.gz "${CLANG_URL}"
+            tar -xf clang.tar.gz -C "${GITHUB_WORKSPACE}/clang"
+            rm -f clang.tar.gz
+          fi
+
+          # Handle optional top-level nested folder inside tarball if bin/clang is one level deeper
+          if [ ! -x "${GITHUB_WORKSPACE}/clang/bin/clang" ]; then
+            NESTED_BIN=$(find "${GITHUB_WORKSPACE}/clang" -maxdepth 3 -type f -name clang -path '*/bin/clang' | head -n 1)
+            test -n "${NESTED_BIN}"
+            CLANG_DIR=$(dirname "$(dirname "${NESTED_BIN}")")
+          else
+            CLANG_DIR="${GITHUB_WORKSPACE}/clang"
+          fi
+
+          echo "CLANG_DIR=${CLANG_DIR}" >> "$GITHUB_ENV"
+          echo "${CLANG_DIR}/bin" >> "$GITHUB_PATH"
+          "${CLANG_DIR}/bin/clang" --version | head -n 2
+
+      - name: Configure and patch kernel for ColorOS 17
+        working-directory: kernel
+        run: |
+          make O=out sweet_defconfig
+          bash "${GITHUB_WORKSPACE}/scripts/apply_cos17_patches.sh"
+
+      - name: Compile kernel
+        working-directory: kernel
+        run: |
+          make -j"$(nproc --all)" O=out
+
+      - name: Verify build outputs
+        working-directory: kernel
+        run: |
+          for f in out/arch/arm64/boot/Image.gz out/arch/arm64/boot/dtb.img out/arch/arm64/boot/dtbo.img; do
+            test -s "$f"
+            ls -lh "$f"
+          done
+
+      - name: Package AnyKernel3 flashable zip
+        run: |
+          git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git AnyKernel3
+          rm -rf AnyKernel3/.git AnyKernel3/README.md AnyKernel3/modules AnyKernel3/patch AnyKernel3/ramdisk
+
+          if [ "${KERNEL_BRANCH}" = "staging-buildout" ]; then
+            KSTR="Spiteful-COS17 (tbyool ${SHORT_SHA} | BakaSU + SuSFS v2.4.0 + NoMount)"
+            ZIP_NAME="Spiteful_COS17_sweet_BakaSU_SuSFS_NoMount_${BUILD_DATE}_${SHORT_SHA}.zip"
+          else
+            KSTR="Spiteful-COS17 (tbyool ${KERNEL_BRANCH} ${SHORT_SHA})"
+            ZIP_NAME="Spiteful_COS17_sweet_${KERNEL_BRANCH//\//_}_${BUILD_DATE}_${SHORT_SHA}.zip"
+          fi
+
+          cp "${GITHUB_WORKSPACE}/anykernel/anykernel.sh" AnyKernel3/anykernel.sh
+          sed -i "s|__KERNEL_STRING__|${KSTR}|g" AnyKernel3/anykernel.sh
+
+          cp kernel/out/arch/arm64/boot/Image.gz AnyKernel3/Image.gz
+          cp kernel/out/arch/arm64/boot/dtb.img AnyKernel3/dtb
+          if [ "${INCLUDE_DTBO}" = "true" ]; then
+            cp kernel/out/arch/arm64/boot/dtbo.img AnyKernel3/dtbo.img
+          fi
+
+          mkdir -p "${GITHUB_WORKSPACE}/release_out"
+          (cd AnyKernel3 && zip -r9 "${GITHUB_WORKSPACE}/release_out/${ZIP_NAME}" .)
+
+          cp kernel/out/arch/arm64/boot/dtbo.img "${GITHUB_WORKSPACE}/release_out/dtbo.img"
+          cp kernel/out/.config "${GITHUB_WORKSPACE}/release_out/final_config.txt"
+
+          {
+            echo "zip_name=${ZIP_NAME}"
+            echo "kernel_repo=https://github.com/tbyool/android_kernel_xiaomi_sm6150.git"
+            echo "kernel_branch=${KERNEL_BRANCH}"
+            echo "kernel_commit=${SHORT_SHA}"
+            echo "kernel_release=$(cat kernel/out/include/config/kernel.release 2>/dev/null || echo unknown)"
+            echo "clang_version=$("${CLANG_DIR}/bin/clang" --version | head -n 1)"
+            echo "use_psi=${USE_PSI}"
+            echo "zram_lz4_default=${ZRAM_LZ4_DEFAULT}"
+            echo "include_dtbo=${INCLUDE_DTBO}"
+            echo "thinlto=${THINLTO}"
+          } > "${GITHUB_WORKSPACE}/release_out/build_info.txt"
+
+          echo "ZIP_NAME=${ZIP_NAME}" >> "$GITHUB_ENV"
+
+          echo "==> Verifying packaged zip..."
+          unzip -l "${GITHUB_WORKSPACE}/release_out/${ZIP_NAME}"
+          grep -Fxq "device.name3=OP595DL1" AnyKernel3/anykernel.sh
+          grep -Fxq "supported.versions=14-17" AnyKernel3/anykernel.sh
+          grep -Fxq "split_boot;" AnyKernel3/anykernel.sh
+          grep -Fxq "flash_boot;" AnyKernel3/anykernel.sh
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ZIP_NAME }}
+          path: release_out/*
+          retention-days: 30
+
+      - name: Create GitHub Release
+        if: ${{ env.CREATE_RELEASE == 'true' }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: cos17-${{ env.BUILD_DATE }}-${{ env.SHORT_SHA }}
+          name: Spiteful COS17 (${{ env.SHORT_SHA }})
+          body_path: release_out/build_info.txt
+          files: |
+            release_out/${{ env.ZIP_NAME }}
+            release_out/dtbo.img
+            release_out/final_config.txt

@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Apply ColorOS 17 Port (OP595DL1 / Android 17 / AOSP-LineageOS vendor) compatibility
+# adjustments on top of `make O=out sweet_defconfig`, then run `olddefconfig` and
+# verify all mandatory kernel options.
+
+USE_PSI="${USE_PSI:-true}"
+ZRAM_LZ4_DEFAULT="${ZRAM_LZ4_DEFAULT:-true}"
+LOCALVERSION_TAG="${LOCALVERSION_TAG:--Spiteful-COS17}"
+THINLTO="${THINLTO:-true}"
+KERNEL_BRANCH="${KERNEL_BRANCH:-staging-buildout}"
+
+CFG="out/.config"
+if [[ ! -f "${CFG}" ]]; then
+  echo "ERROR: ${CFG} not found. Run 'make O=out sweet_defconfig' first." >&2
+  exit 1
+fi
+
+if [[ ! -x "scripts/config" ]]; then
+  chmod +x scripts/config
+fi
+
+echo "==> Applying ColorOS 17 compatibility config adjustments..."
+
+# Preserve Stock/VantomKernel encryption & F2FS statfs support
+scripts/config --file "${CFG}" \
+  --enable EXT4_ENCRYPTION \
+  --enable F2FS_STAT_FS \
+  --set-str LOCALVERSION "${LOCALVERSION_TAG}"
+
+# Disable LOCALVERSION_AUTO/SHA if desired? Keep upstream behavior unless overridden,
+# LOCALVERSION tag still identifies the COS17 build clearly.
+
+if [[ "${USE_PSI}" == "true" ]]; then
+  echo " -> Enabling CONFIG_PSI and disabling CONFIG_ANDROID_SIMPLE_LMK (depends on !PSI)"
+  scripts/config --file "${CFG}" \
+    --disable ANDROID_SIMPLE_LMK \
+    --enable PSI \
+    --disable PSI_DEFAULT_DISABLED
+else
+  echo " -> Keeping CONFIG_ANDROID_SIMPLE_LMK (USE_PSI=false)"
+fi
+
+if [[ "${ZRAM_LZ4_DEFAULT}" == "true" ]]; then
+  echo " -> Setting default ZRAM compressor to lz4 (keeping lz4/lz4kdr/zstd backends enabled)"
+  scripts/config --file "${CFG}" \
+    --enable ZRAM_BACKEND_LZ4 \
+    --enable ZRAM_BACKEND_LZ4KDR \
+    --enable ZRAM_BACKEND_ZSTD \
+    --enable ZRAM_DEF_COMP_LZ4 \
+    --disable ZRAM_DEF_COMP_LZ4KDR \
+    --disable ZRAM_DEF_COMP_ZSTD \
+    --set-str ZRAM_DEF_COMP "lz4"
+fi
+
+if [[ "${THINLTO}" == "false" ]]; then
+  echo " -> Disabling Clang ThinLTO (mirrors local-build.patch)"
+  scripts/config --file "${CFG}" \
+    --disable LTO \
+    --disable THINLTO \
+    --disable LTO_CLANG \
+    --enable LTO_NONE
+fi
+
+echo "==> Running make O=out olddefconfig..."
+make O=out olddefconfig
+
+echo "==> Verifying ColorOS 17 mandatory kernel config options..."
+
+assert_cfg() {
+  local expected="$1"
+  if ! grep -Fxq "${expected}" "${CFG}"; then
+    echo "ERROR: Required config line missing from ${CFG}: ${expected}" >&2
+    local key="${expected%%=*}"
+    key="${key#\# }"
+    key="${key%% *}"
+    grep -E "^(# )?${key}(=| )" "${CFG}" || echo "  (key ${key} absent)" >&2
+    exit 1
+  fi
+}
+
+# Filesystem & Storage (ColorOS 17 EROFS super partitions + F2FS userdata + FBE)
+assert_cfg "CONFIG_EROFS_FS=y"
+assert_cfg "CONFIG_EROFS_FS_ZIP=y"
+assert_cfg "CONFIG_EROFS_FS_XATTR=y"
+assert_cfg "CONFIG_EROFS_FS_SECURITY=y"
+assert_cfg "CONFIG_F2FS_FS=y"
+assert_cfg "CONFIG_F2FS_FS_ENCRYPTION=y"
+assert_cfg "CONFIG_F2FS_FS_COMPRESSION=y"
+assert_cfg "CONFIG_F2FS_FS_LZ4=y"
+assert_cfg "CONFIG_BLK_INLINE_ENCRYPTION=y"
+assert_cfg "CONFIG_FS_ENCRYPTION_INLINE_CRYPT=y"
+assert_cfg "CONFIG_DM_DEFAULT_KEY=y"
+assert_cfg "CONFIG_OVERLAY_FS=y"
+
+# Android 17 framework / Binder / eBPF / ART / SELinux
+assert_cfg "CONFIG_ANDROID_BINDER_IPC=y"
+assert_cfg "CONFIG_ANDROID_BINDERFS=y"
+assert_cfg "CONFIG_BPF_SYSCALL=y"
+assert_cfg "CONFIG_CGROUP_BPF=y"
+assert_cfg "CONFIG_USERFAULTFD=y"
+assert_cfg "CONFIG_SECURITY_SELINUX=y"
+
+# Root / SuSFS / NoMount on staging-buildout
+if [[ "${KERNEL_BRANCH}" == "staging-buildout" ]]; then
+  assert_cfg "CONFIG_KSU=y"
+  assert_cfg "CONFIG_KSU_SUSFS=y"
+  assert_cfg "CONFIG_NOMOUNT=y"
+fi
+
+# PSI / LMKD
+if [[ "${USE_PSI}" == "true" ]]; then
+  assert_cfg "CONFIG_PSI=y"
+  assert_cfg "# CONFIG_ANDROID_SIMPLE_LMK is not set"
+fi
+
+# ZRAM default compressor
+if [[ "${ZRAM_LZ4_DEFAULT}" == "true" ]]; then
+  assert_cfg 'CONFIG_ZRAM_DEF_COMP="lz4"'
+fi
+
+echo "==> All ColorOS 17 config assertions passed!"

@@ -331,6 +331,42 @@ def patch_pd_policy_manager() -> None:
     pd_path.write_text(pd, encoding="utf-8")
 
 
+def patch_thermal_sched_cooling() -> None:
+    """Fix Big-core schedutil frequency inflation and EAS Little-top spill."""
+    su_path = pathlib.Path("kernel/sched/cpufreq_schedutil.c")
+    dts_path = pathlib.Path("arch/arm64/boot/dts/qcom/sdmmagpie.dtsi")
+    for p in (su_path, dts_path):
+        if not p.is_file():
+            print(f"ERROR: {p} not found", file=sys.stderr)
+            sys.exit(1)
+
+    print("-> Patching kernel/sched/cpufreq_schedutil.c...")
+    su = su_path.read_text(encoding="utf-8")
+    su = replace_once(
+        su,
+        "\ttunables->response_time_ms = cpumask_test_cpu(policy->cpu, cpu_lp_mask) ?\n"
+        "\t\tsugov_calc_freq_response_ms(sg_policy) :\n"
+        "\t\tmin_t(u64, 42, sugov_calc_freq_response_ms(sg_policy));",
+        "\ttunables->response_time_ms = sugov_calc_freq_response_ms(sg_policy);",
+        "schedutil native Big-cluster response_time_ms",
+    )
+    su_path.write_text(su, encoding="utf-8")
+
+    print("-> Patching arch/arm64/boot/dts/qcom/sdmmagpie.dtsi...")
+    dts = dts_path.read_text(encoding="utf-8")
+    dts = replace_once(
+        dts,
+        "\t\t\t\t1612800\t120\n"
+        "\t\t\t\t1708800\t145\n"
+        "\t\t\t\t1804800\t175",
+        "\t\t\t\t1612800\t120\n"
+        "\t\t\t\t1708800\t130\n"
+        "\t\t\t\t1804800\t148",
+        "sdmmagpie.dtsi stock Little-cluster EAS energy model",
+    )
+    dts_path.write_text(dts, encoding="utf-8")
+
+
 def main() -> None:
     print("==> Applying upstream kernel source patches...")
     patch_zram_sysctl()
@@ -338,6 +374,7 @@ def main() -> None:
     patch_smb5_charging()
     patch_ln8000_charger()
     patch_pd_policy_manager()
+    patch_thermal_sched_cooling()
     print("==> All source patches applied successfully!")
 
 

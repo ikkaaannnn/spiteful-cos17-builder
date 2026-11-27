@@ -7,7 +7,7 @@ set -euo pipefail
 
 USE_PSI="${USE_PSI:-true}"
 ZRAM_LZ4_DEFAULT="${ZRAM_LZ4_DEFAULT:-true}"
-LOCALVERSION_TAG="${LOCALVERSION_TAG:--Spiteful-COS17-v3}"
+LOCALVERSION_TAG="${LOCALVERSION_TAG:--Spiteful-COS17-v4}"
 THINLTO="${THINLTO:-true}"
 KERNEL_BRANCH="${KERNEL_BRANCH:-staging-buildout}"
 
@@ -24,12 +24,22 @@ fi
 echo "==> Applying ColorOS 17 compatibility config adjustments..."
 
 # Preserve Stock/VantomKernel encryption & F2FS statfs support, and keep uname -r free of '/'
+# Enable tickless idle (NO_HZ_IDLE) for deep C2 rail-pc sleep, RCU NOCB offload, and
+# keep background foreground-services on Little cores (0-5) while top-app keeps 0-7.
 scripts/config --file "${CFG}" \
   --enable EXT4_ENCRYPTION \
   --enable F2FS_STAT_FS \
   --disable LOCALVERSION_SHA \
   --disable LOCALVERSION_AUTO \
-  --set-str LOCALVERSION "${LOCALVERSION_TAG}"
+  --set-str LOCALVERSION "${LOCALVERSION_TAG}" \
+  --disable HZ_PERIODIC \
+  --enable NO_HZ_IDLE \
+  --disable CPU_IDLE_GOV_LADDER \
+  --enable RCU_EXPERT \
+  --enable RCU_NOCB_CPU \
+  --enable RCU_FAST_NO_HZ \
+  --set-str CPUSET_FG "0-5" \
+  --set-str CPUSET_FOREGROUND_WINDOW "0-5"
 
 # Disable LOCALVERSION_AUTO/SHA if desired? Keep upstream behavior unless overridden,
 # LOCALVERSION tag still identifies the COS17 build clearly.
@@ -129,6 +139,16 @@ fi
 # Keep uname -r clean without '/' from LOCALVERSION_SHA
 assert_disabled "CONFIG_LOCALVERSION_SHA"
 assert_disabled "CONFIG_LOCALVERSION_AUTO"
+
+# Power saving & overheat fixes (tickless C2 idle, RCU NOCB, foreground cpuset)
+assert_cfg "CONFIG_NO_HZ_IDLE=y"
+assert_cfg "CONFIG_NO_HZ_COMMON=y"
+assert_disabled "CONFIG_HZ_PERIODIC"
+assert_disabled "CONFIG_CPU_IDLE_GOV_LADDER"
+assert_cfg "CONFIG_RCU_NOCB_CPU=y"
+assert_cfg "CONFIG_RCU_FAST_NO_HZ=y"
+assert_cfg 'CONFIG_CPUSET_FG="0-5"'
+assert_cfg 'CONFIG_CPUSET_FOREGROUND_WINDOW="0-5"'
 
 # ZRAM default compressor
 if [[ "${ZRAM_LZ4_DEFAULT}" == "true" ]]; then

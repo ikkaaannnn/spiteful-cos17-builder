@@ -145,7 +145,7 @@ jobs:
         run: |
           python3 "${GITHUB_WORKSPACE}/scripts/apply_source_patches.py"
           git diff --stat
-          git diff -- drivers/power/supply/ drivers/block/zram/zram_drv.c kernel/sched/cpufreq_schedutil.c arch/arm64/boot/dts/qcom/sdmmagpie.dtsi || true
+          git diff -- drivers/power/supply/ drivers/block/zram/zram_drv.c kernel/sched/cpufreq_schedutil.c arch/arm64/boot/dts/qcom/sdmmagpie.dtsi include/linux/tick.h kernel/time/tick-internal.h kernel/rcu/tree_plugin.h || true
           if [ -d KernelSU ]; then git -C KernelSU diff -- kernel/hook/lsm_hooks.c || true; fi
           make O=out sweet_defconfig
           bash "${GITHUB_WORKSPACE}/scripts/apply_cos17_patches.sh"
@@ -153,7 +153,21 @@ jobs:
       - name: Compile kernel
         working-directory: kernel
         run: |
-          make -j"$(nproc --all)" O=out
+          set -o pipefail
+          if ! make -j"$(nproc --all)" O=out 2>&1 | tee "${GITHUB_WORKSPACE}/build.log"; then
+            echo "=== COMPILER ERRORS SUMMARY ==="
+            grep -nE "(^| )error:|fatal error:|undefined reference" "${GITHUB_WORKSPACE}/build.log" | head -n 60 || true
+            exit 1
+          fi
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log-failed
+          path: build.log
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Verify build outputs
         working-directory: kernel

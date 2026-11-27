@@ -367,6 +367,87 @@ def patch_thermal_sched_cooling() -> None:
     dts_path.write_text(dts, encoding="utf-8")
 
 
+def patch_rcu_nohz_compat() -> None:
+    """Fix Linux 5.10 RCU backport mismatches when NO_HZ_IDLE and RCU_NOCB_CPU are enabled."""
+    tick_h_path = pathlib.Path("include/linux/tick.h")
+    tick_int_path = pathlib.Path("kernel/time/tick-internal.h")
+    tree_plugin_path = pathlib.Path("kernel/rcu/tree_plugin.h")
+    for p in (tick_h_path, tick_int_path, tree_plugin_path):
+        if not p.is_file():
+            print(f"ERROR: {p} not found", file=sys.stderr)
+            sys.exit(1)
+
+    print("-> Patching include/linux/tick.h...")
+    tick_h = tick_h_path.read_text(encoding="utf-8")
+    tick_h = replace_once(
+        tick_h,
+        "#ifdef CONFIG_NO_HZ_COMMON\n"
+        "extern bool tick_nohz_enabled;\n"
+        "extern int tick_nohz_tick_stopped(void);",
+        "#ifdef CONFIG_NO_HZ_COMMON\n"
+        "extern bool tick_nohz_enabled;\n"
+        "extern unsigned long tick_nohz_active;\n"
+        "extern int tick_nohz_tick_stopped(void);",
+        "tick.h declare tick_nohz_active under CONFIG_NO_HZ_COMMON",
+    )
+    tick_h = replace_once(
+        tick_h,
+        "#else /* !CONFIG_NO_HZ_COMMON */\n"
+        "#define tick_nohz_enabled (0)\n"
+        "static inline int tick_nohz_tick_stopped(void) { return 0; }",
+        "#else /* !CONFIG_NO_HZ_COMMON */\n"
+        "#define tick_nohz_enabled (0)\n"
+        "#define tick_nohz_active (0)\n"
+        "static inline int tick_nohz_tick_stopped(void) { return 0; }",
+        "tick.h define tick_nohz_active (0) when !CONFIG_NO_HZ_COMMON",
+    )
+    tick_h_path.write_text(tick_h, encoding="utf-8")
+
+    print("-> Patching kernel/time/tick-internal.h...")
+    tick_int = tick_int_path.read_text(encoding="utf-8")
+    tick_int = replace_once(
+        tick_int,
+        "#ifdef CONFIG_NO_HZ_COMMON\n"
+        "extern unsigned long tick_nohz_active;\n"
+        "extern void timers_update_nohz(void);\n"
+        "# ifdef CONFIG_SMP\n"
+        "extern struct static_key_false timers_migration_enabled;\n"
+        "# endif\n"
+        "#else /* CONFIG_NO_HZ_COMMON */\n"
+        "static inline void timers_update_nohz(void) { }\n"
+        "#define tick_nohz_active (0)\n"
+        "#endif",
+        "#ifdef CONFIG_NO_HZ_COMMON\n"
+        "extern void timers_update_nohz(void);\n"
+        "# ifdef CONFIG_SMP\n"
+        "extern struct static_key_false timers_migration_enabled;\n"
+        "# endif\n"
+        "#else /* CONFIG_NO_HZ_COMMON */\n"
+        "static inline void timers_update_nohz(void) { }\n"
+        "#endif",
+        "tick-internal.h deduplicate tick_nohz_active declaration",
+    )
+    tick_int_path.write_text(tick_int, encoding="utf-8")
+
+    print("-> Patching kernel/rcu/tree_plugin.h...")
+    tree_plugin = tree_plugin_path.read_text(encoding="utf-8")
+    tree_plugin = replace_once(
+        tree_plugin,
+        "\t\tcount +=  READ_ONCE(rdp->lazy_len);\n"
+        "\t}\n"
+        "\n"
+        "\treturn count ? count : SHRINK_EMPTY;\n"
+        "}",
+        "\t\tcount +=  READ_ONCE(rdp->lazy_len);\n"
+        "\t}\n"
+        "\n"
+        "\treturn count;\n"
+        "}",
+        "tree_plugin.h lazy_rcu_shrink_count return 0 instead of SHRINK_EMPTY",
+    )
+    tree_plugin_path.write_text(tree_plugin, encoding="utf-8")
+
+
 def main() -> None:
     print("==> Applying upstream kernel source patches...")
     patch_zram_sysctl()
@@ -375,6 +456,7 @@ def main() -> None:
     patch_ln8000_charger()
     patch_pd_policy_manager()
     patch_thermal_sched_cooling()
+    patch_rcu_nohz_compat()
     print("==> All source patches applied successfully!")
 
 

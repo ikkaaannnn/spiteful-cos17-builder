@@ -42,6 +42,7 @@ scripts/config --file "${CFG}" \
   --set-str CPUSET_FG "0-5" \
   --set-str CPUSET_FOREGROUND_WINDOW "0-5" \
   --enable FTRACE \
+  --enable ENABLE_DEFAULT_TRACERS \
   --enable TRACING \
   --enable EVENT_TRACING \
   --enable TRACE_GPU_MEM \
@@ -174,6 +175,7 @@ assert_cfg 'CONFIG_CPUSET_FOREGROUND_WINDOW="0-5"'
 
 # TraceFS & gpu_mem_total tracepoint (prevents gpuservice 30s GpuMem::initialize stall -> PreCacheService SIGSEGV)
 assert_cfg "CONFIG_FTRACE=y"
+assert_cfg "CONFIG_ENABLE_DEFAULT_TRACERS=y"
 assert_cfg "CONFIG_TRACING=y"
 assert_cfg "CONFIG_EVENT_TRACING=y"
 assert_cfg "CONFIG_TRACE_GPU_MEM=y"

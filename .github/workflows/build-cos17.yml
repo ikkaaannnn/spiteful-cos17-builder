@@ -173,7 +173,7 @@ jobs:
           fi
 
           cp "${GITHUB_WORKSPACE}/anykernel/anykernel.sh" AnyKernel3/anykernel.sh
-          sed -i "s|__KERNEL_STRING__|${KSTR}|g" AnyKernel3/anykernel.sh
+          KSTR="${KSTR}" python3 -c 'import os, pathlib; p = pathlib.Path("AnyKernel3/anykernel.sh"); p.write_text(p.read_text(encoding="utf-8").replace("__KERNEL_STRING__", os.environ["KSTR"]), encoding="utf-8")'
 
           cp kernel/out/arch/arm64/boot/Image.gz AnyKernel3/Image.gz
           cp kernel/out/arch/arm64/boot/dtb.img AnyKernel3/dtb
@@ -201,6 +201,7 @@ jobs:
           } > "${GITHUB_WORKSPACE}/release_out/build_info.txt"
 
           echo "ZIP_NAME=${ZIP_NAME}" >> "$GITHUB_ENV"
+          echo "ARTIFACT_NAME=${ZIP_NAME%.zip}" >> "$GITHUB_ENV"
 
           echo "==> Verifying packaged zip..."
           unzip -l "${GITHUB_WORKSPACE}/release_out/${ZIP_NAME}"
@@ -212,7 +213,7 @@ jobs:
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.ZIP_NAME }}
+          name: ${{ env.ARTIFACT_NAME }}
           path: release_out/*
           retention-days: 30
 

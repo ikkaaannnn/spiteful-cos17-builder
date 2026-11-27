@@ -8,7 +8,7 @@ import sys
 
 def replace_once(text: str, old: str, new: str, label: str) -> str:
     """Replace `old` with `new` once, skipping if `new` is already present."""
-    if new in text:
+    if old not in text and new in text:
         print(f"   - {label}: already patched; skipping")
         return text
     count = text.count(old)
@@ -493,8 +493,13 @@ def patch_vidc_tracepoints() -> None:
     vidc = vidc_path.read_text(encoding="utf-8")
     vidc = replace_once(
         vidc,
-        "#ifdef CONFIG_DEBUG_KERNEL\n#define CREATE_TRACE_POINTS\n#endif",
-        "#define CREATE_TRACE_POINTS",
+        "#ifdef CONFIG_DEBUG_KERNEL\n"
+        "#define CREATE_TRACE_POINTS\n"
+        "#endif\n"
+        "#define MAX_SSR_STRING_LEN 10",
+        "/* Emit msm_vidc tracepoints even when CONFIG_DEBUG_KERNEL=n */\n"
+        "#define CREATE_TRACE_POINTS\n"
+        "#define MAX_SSR_STRING_LEN 10",
         "msm_vidc_debug.c always define CREATE_TRACE_POINTS",
     )
     vidc_path.write_text(vidc, encoding="utf-8")

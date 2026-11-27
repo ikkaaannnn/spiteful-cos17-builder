@@ -482,6 +482,24 @@ def patch_sched_tracepoints() -> None:
     tp_path.write_text(tp, encoding="utf-8")
 
 
+def patch_vidc_tracepoints() -> None:
+    """Define CREATE_TRACE_POINTS in msm_vidc_debug.c even when CONFIG_DEBUG_KERNEL=n."""
+    vidc_path = pathlib.Path("drivers/media/platform/msm/vidc/msm_vidc_debug.c")
+    if not vidc_path.is_file():
+        print(f"ERROR: {vidc_path} not found", file=sys.stderr)
+        sys.exit(1)
+
+    print("-> Patching drivers/media/platform/msm/vidc/msm_vidc_debug.c...")
+    vidc = vidc_path.read_text(encoding="utf-8")
+    vidc = replace_once(
+        vidc,
+        "#ifdef CONFIG_DEBUG_KERNEL\n#define CREATE_TRACE_POINTS\n#endif",
+        "#define CREATE_TRACE_POINTS",
+        "msm_vidc_debug.c always define CREATE_TRACE_POINTS",
+    )
+    vidc_path.write_text(vidc, encoding="utf-8")
+
+
 def main() -> None:
     print("==> Applying upstream kernel source patches...")
     patch_zram_sysctl()
@@ -492,6 +510,7 @@ def main() -> None:
     patch_thermal_sched_cooling()
     patch_rcu_nohz_compat()
     patch_sched_tracepoints()
+    patch_vidc_tracepoints()
     print("==> All source patches applied successfully!")
 
 

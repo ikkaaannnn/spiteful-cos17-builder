@@ -332,16 +332,54 @@ def patch_pd_policy_manager() -> None:
 
 
 def patch_thermal_sched_cooling() -> None:
-    """Fix Big-core schedutil frequency inflation and EAS Little-top spill."""
+    """Fix double schedutil boost, sluggish step-down, and high thermal trip points."""
     su_path = pathlib.Path("kernel/sched/cpufreq_schedutil.c")
+    cpufreq_h_path = pathlib.Path("include/linux/sched/cpufreq.h")
     dts_path = pathlib.Path("arch/arm64/boot/dts/qcom/sdmmagpie.dtsi")
-    for p in (su_path, dts_path):
+    th_dts_path = pathlib.Path("arch/arm64/boot/dts/qcom/sdmmagpie-thermal.dtsi")
+    for p in (su_path, cpufreq_h_path, dts_path, th_dts_path):
         if not p.is_file():
             print(f"ERROR: {p} not found", file=sys.stderr)
             sys.exit(1)
 
+    print("-> Patching include/linux/sched/cpufreq.h...")
+    cpufreq_h = cpufreq_h_path.read_text(encoding="utf-8")
+    cpufreq_h = replace_once(
+        cpufreq_h,
+        "static inline unsigned long map_util_freq(unsigned long util,\n"
+        "\t\t\t\t\tunsigned long freq, unsigned long cap)\n"
+        "{\n"
+        "\treturn (freq + (freq >> 2)) * util / cap;\n"
+        "}",
+        "static inline unsigned long map_util_freq(unsigned long util,\n"
+        "\t\t\t\t\tunsigned long freq, unsigned long cap)\n"
+        "{\n"
+        "\treturn freq * util / cap;\n"
+        "}",
+        "cpufreq.h remove redundant 1.25x margin in map_util_freq",
+    )
+    cpufreq_h_path.write_text(cpufreq_h, encoding="utf-8")
+
     print("-> Patching kernel/sched/cpufreq_schedutil.c...")
     su = su_path.read_text(encoding="utf-8")
+    su = replace_once(
+        su,
+        "must_update:\n"
+        "\tif (sg_policy->next_freq > next_freq &&\n"
+        "\t    sg_policy->next_freq != UINT_MAX)\n"
+        "\t\tnext_freq = (sg_policy->next_freq + next_freq) >> 1;\n\n"
+        "\tsg_policy->next_freq = next_freq;",
+        "must_update:\n"
+        "\t/* Drop directly to target OPP instead of halving steps */\n"
+        "\tsg_policy->next_freq = next_freq;",
+        "schedutil direct step-down to target OPP",
+    )
+    su = replace_once(
+        su,
+        "\ttunables->rate_limit_us = 2000;",
+        "\ttunables->rate_limit_us = 4000;",
+        "schedutil rate_limit_us 4000",
+    )
     su = replace_once(
         su,
         "\ttunables->response_time_ms = cpumask_test_cpu(policy->cpu, cpu_lp_mask) ?\n"
@@ -365,6 +403,59 @@ def patch_thermal_sched_cooling() -> None:
         "sdmmagpie.dtsi stock Little-cluster EAS energy model",
     )
     dts_path.write_text(dts, encoding="utf-8")
+
+    print("-> Patching arch/arm64/boot/dts/qcom/sdmmagpie-thermal.dtsi...")
+    th = th_dts_path.read_text(encoding="utf-8")
+    th = replace_once(
+        th,
+        "\t\t\tgpu_trip: gpu-trip {\n"
+        "\t\t\t\ttemperature = <95000>;\n"
+        "\t\t\t\thysteresis = <0>;",
+        "\t\t\tgpu_trip: gpu-trip {\n"
+        "\t\t\t\ttemperature = <80000>;\n"
+        "\t\t\t\thysteresis = <4000>;",
+        "sdmmagpie-thermal.dtsi gpu_trip 80C",
+    )
+    cpu_step_nodes = [
+        ("cpu0_config", "cpu0-config"),
+        ("cpu1_config", "cpu1-config"),
+        ("cpu2_config", "cpu2-config"),
+        ("cpu3_config", "cpu3-config"),
+        ("cpu4_config", "cpu4-config"),
+        ("cpu5_config", "cpu5-config"),
+        ("cpu6_0_config", "cpu6-0-config"),
+        ("cpu6_1_config", "cpu6-1-config"),
+        ("cpu7_0_config", "cpu7-0-config"),
+        ("cpu7_1_config", "cpu7-1-config"),
+    ]
+    for label, node in cpu_step_nodes:
+        th = replace_once(
+            th,
+            f"\t\t\t{label}: {node} {{\n"
+            "\t\t\t\ttemperature = <110000>;\n"
+            "\t\t\t\thysteresis = <10000>;",
+            f"\t\t\t{label}: {node} {{\n"
+            "\t\t\t\ttemperature = <85000>;\n"
+            "\t\t\t\thysteresis = <5000>;",
+            f"sdmmagpie-thermal.dtsi {label} 85C",
+        )
+    skin_trips = [
+        ("gold_trip", "gold-trip", 50000, 0, 44000, 2000),
+        ("skin_gpu_trip", "skin-gpu-trip", 52000, 4000, 46000, 3000),
+        ("silver_trip", "silver-trip", 54000, 0, 48000, 2000),
+    ]
+    for label, node, old_t, old_h, new_t, new_h in skin_trips:
+        th = replace_once(
+            th,
+            f"\t\t\t{label}: {node} {{\n"
+            f"\t\t\t\ttemperature = <{old_t}>;\n"
+            f"\t\t\t\thysteresis = <{old_h}>;",
+            f"\t\t\t{label}: {node} {{\n"
+            f"\t\t\t\ttemperature = <{new_t}>;\n"
+            f"\t\t\t\thysteresis = <{new_h}>;",
+            f"sdmmagpie-thermal.dtsi {label} {new_t // 1000}C",
+        )
+    th_dts_path.write_text(th, encoding="utf-8")
 
 
 def patch_rcu_nohz_compat() -> None:

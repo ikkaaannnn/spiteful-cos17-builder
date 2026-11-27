@@ -7,7 +7,7 @@ set -euo pipefail
 
 USE_PSI="${USE_PSI:-true}"
 ZRAM_LZ4_DEFAULT="${ZRAM_LZ4_DEFAULT:-true}"
-LOCALVERSION_TAG="${LOCALVERSION_TAG:--Spiteful-COS17-v5}"
+LOCALVERSION_TAG="${LOCALVERSION_TAG:--Spiteful-COS17-v6}"
 THINLTO="${THINLTO:-true}"
 KERNEL_BRANCH="${KERNEL_BRANCH:-staging-buildout}"
 
@@ -41,6 +41,7 @@ scripts/config --file "${CFG}" \
   --enable RCU_FAST_NO_HZ \
   --set-str CPUSET_FG "0-5" \
   --set-str CPUSET_FOREGROUND_WINDOW "0-5" \
+  --enable WQ_POWER_EFFICIENT_DEFAULT \
   --enable FTRACE \
   --enable ENABLE_DEFAULT_TRACERS \
   --enable TRACING \
@@ -172,6 +173,7 @@ assert_cfg "CONFIG_RCU_NOCB_CPU=y"
 assert_cfg "CONFIG_RCU_FAST_NO_HZ=y"
 assert_cfg 'CONFIG_CPUSET_FG="0-5"'
 assert_cfg 'CONFIG_CPUSET_FOREGROUND_WINDOW="0-5"'
+assert_cfg "CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y"
 
 # TraceFS & gpu_mem_total tracepoint (prevents gpuservice 30s GpuMem::initialize stall -> PreCacheService SIGSEGV)
 assert_cfg "CONFIG_FTRACE=y"

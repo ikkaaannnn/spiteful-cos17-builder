@@ -448,6 +448,40 @@ def patch_rcu_nohz_compat() -> None:
     tree_plugin_path.write_text(tree_plugin, encoding="utf-8")
 
 
+def patch_sched_tracepoints() -> None:
+    """Fix sched.h tracepoints for backported rq (no cpu_load[]) and scalar util_est."""
+    tp_path = pathlib.Path("include/trace/events/sched.h")
+    if not tp_path.is_file():
+        print(f"ERROR: {tp_path} not found", file=sys.stderr)
+        sys.exit(1)
+
+    print("-> Patching include/trace/events/sched.h...")
+    tp = tp_path.read_text(encoding="utf-8")
+
+    tp = replace_once(
+        tp,
+        "\t\t__entry->cpu_load\t= task_rq(p)->cpu_load[0];",
+        "\t\t__entry->cpu_load\t= task_rq(p)->cfs.avg.load_avg;",
+        "sched.h replace removed rq->cpu_load[0] with cfs.avg.load_avg",
+    )
+    tp = replace_once(
+        tp,
+        "\t\t__entry->est_enqueued           = avg->util_est.enqueued;\n"
+        "\t\t__entry->est_ewma               = avg->util_est.ewma;",
+        "\t\t__entry->est_enqueued           = avg->util_est & ~UTIL_AVG_UNCHANGED;\n"
+        "\t\t__entry->est_ewma               = avg->util_est & ~UTIL_AVG_UNCHANGED;",
+        "sched.h adapt sched_util_est_task to scalar avg->util_est",
+    )
+    tp = replace_once(
+        tp,
+        "\t\t__entry->util_est_enqueued\t= cfs_rq->avg.util_est.enqueued;",
+        "\t\t__entry->util_est_enqueued\t= cfs_rq->avg.util_est;",
+        "sched.h adapt sched_util_est_cpu to scalar cfs_rq->avg.util_est",
+    )
+
+    tp_path.write_text(tp, encoding="utf-8")
+
+
 def main() -> None:
     print("==> Applying upstream kernel source patches...")
     patch_zram_sysctl()
@@ -457,6 +491,7 @@ def main() -> None:
     patch_pd_policy_manager()
     patch_thermal_sched_cooling()
     patch_rcu_nohz_compat()
+    patch_sched_tracepoints()
     print("==> All source patches applied successfully!")
 
 

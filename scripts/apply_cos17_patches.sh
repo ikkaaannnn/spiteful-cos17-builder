@@ -80,6 +80,15 @@ assert_cfg() {
   fi
 }
 
+assert_disabled() {
+  local key="$1"
+  if grep -Eq "^${key}=(y|m)$" "${CFG}"; then
+    echo "ERROR: Config ${key} must be disabled in ${CFG}:" >&2
+    grep -E "^${key}=" "${CFG}" >&2
+    exit 1
+  fi
+}
+
 # Filesystem & Storage (ColorOS 17 EROFS super partitions + F2FS userdata + FBE)
 assert_cfg "CONFIG_EROFS_FS=y"
 assert_cfg "CONFIG_EROFS_FS_ZIP=y"
@@ -112,7 +121,7 @@ fi
 # PSI / LMKD
 if [[ "${USE_PSI}" == "true" ]]; then
   assert_cfg "CONFIG_PSI=y"
-  assert_cfg "# CONFIG_ANDROID_SIMPLE_LMK is not set"
+  assert_disabled "CONFIG_ANDROID_SIMPLE_LMK"
 fi
 
 # ZRAM default compressor

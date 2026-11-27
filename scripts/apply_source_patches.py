@@ -6,6 +6,22 @@ import re
 import sys
 
 
+def replace_once(text: str, old: str, new: str, label: str) -> str:
+    """Replace `old` with `new` once, skipping if `new` is already present."""
+    if new in text:
+        print(f"   - {label}: already patched; skipping")
+        return text
+    count = text.count(old)
+    if count != 1:
+        print(
+            f"ERROR: {label}: expected 1 occurrence of target, found {count}",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    print(f"   - {label}: patched")
+    return text.replace(old, new, 1)
+
+
 def patch_zram_sysctl() -> None:
     """Add missing {} sentinel terminator to zram_sysctl_table in zram_drv.c."""
     zram_path = pathlib.Path("drivers/block/zram/zram_drv.c")
@@ -43,6 +59,10 @@ def patch_bakasu_key_permission() -> None:
         return
 
     text = ksu_path.read_text(encoding="utf-8")
+    target = (
+        "    init_session_keyring = ksu_get_session_keyring(cred);\n"
+        '    pr_info("%s: got init_session_keyring, trying install..\\n", __func__);'
+    )
     guarded = (
         "    init_session_keyring = ksu_get_session_keyring(cred);\n"
         "    if (!init_session_keyring) {\n"
@@ -50,29 +70,274 @@ def patch_bakasu_key_permission() -> None:
         "    }\n"
         '    pr_info("%s: got init_session_keyring, trying install..\\n", __func__);'
     )
-    if guarded in text:
-        print("-> KernelSU/kernel/hook/lsm_hooks.c already guarded; skipping")
-        return
+    patched = replace_once(text, target, guarded, "BakaSU key_permission NULL guard")
+    ksu_path.write_text(patched, encoding="utf-8")
 
-    target = (
-        "    init_session_keyring = ksu_get_session_keyring(cred);\n"
-        '    pr_info("%s: got init_session_keyring, trying install..\\n", __func__);'
+
+def patch_smb5_charging() -> None:
+    """Fix ColorOS thermal throttling over-clamp and add USB force_fast_charge."""
+    smb_path = pathlib.Path("drivers/power/supply/qcom/smb5-lib.c")
+    qpnp_path = pathlib.Path("drivers/power/supply/qcom/qpnp-smb5.c")
+    for p in (smb_path, qpnp_path):
+        if not p.is_file():
+            print(f"ERROR: {p} not found", file=sys.stderr)
+            sys.exit(1)
+
+    print("-> Patching drivers/power/supply/qcom/smb5-lib.c...")
+    smb = smb_path.read_text(encoding="utf-8")
+
+    # 1. Include kobject/sysfs/init for /sys/kernel/fast_charge/force_fast_charge
+    smb = replace_once(
+        smb,
+        "#include <linux/ktime.h>\n#include <linux/gpio.h>",
+        "#include <linux/ktime.h>\n#include <linux/gpio.h>\n#include <linux/init.h>\n#include <linux/kobject.h>\n#include <linux/sysfs.h>",
+        "smb5-lib includes",
     )
-    if target not in text:
-        print(
-            "ERROR: Could not locate ksu_handle_key_permission log block in KernelSU/kernel/hook/lsm_hooks.c",
-            file=sys.stderr,
+
+    # 2. USB Force Fast Charge (500mA -> 900mA on SDP)
+    smb = replace_once(
+        smb,
+        "static int set_sdp_current(struct smb_charger *chg, int icl_ua)\n"
+        "{\n"
+        "\tint rc;\n"
+        "\tu8 icl_options;\n"
+        "\tconst struct apsd_result *apsd_result = smblib_get_apsd_result(chg);\n"
+        "\n"
+        "\t/* power source is SDP */",
+        "static int force_fast_charge = 1;\n\n"
+        "static int set_sdp_current(struct smb_charger *chg, int icl_ua)\n"
+        "{\n"
+        "\tint rc;\n"
+        "\tu8 icl_options;\n"
+        "\tconst struct apsd_result *apsd_result = smblib_get_apsd_result(chg);\n"
+        "\n"
+        "\tif (force_fast_charge > 0 && icl_ua == USBIN_500MA)\n"
+        "\t\ticl_ua = USBIN_900MA;\n"
+        "\n"
+        "\t/* power source is SDP */",
+        "smb5-lib force_fast_charge in set_sdp_current",
+    )
+
+    # 3. Battery-temperature-gated thermal clamp in smblib_set_prop_system_temp_level
+    smb = replace_once(
+        smb,
+        "\tchg->system_temp_level = val->intval;\n\n"
+        "\tif (!chg->use_bq_pump) {",
+        "\tchg->system_temp_level = val->intval;\n"
+        "\tif (batt_temp.intval < 390 && chg->system_temp_level > 3)\n"
+        "\t\tchg->system_temp_level = 3;\n"
+        "\telse if (batt_temp.intval < 425 && chg->system_temp_level > 6)\n"
+        "\t\tchg->system_temp_level = 6;\n"
+        "\telse if (batt_temp.intval < 445 && chg->system_temp_level > 10)\n"
+        "\t\tchg->system_temp_level = 10;\n\n"
+        "\tif (!chg->use_bq_pump) {",
+        "smb5-lib batt_temp-gated thermal clamp",
+    )
+
+    # 4. /sys/kernel/fast_charge/force_fast_charge sysfs interface
+    sysfs_marker = "late_initcall(cos17_fastchg_init);"
+    if sysfs_marker in smb:
+        print("   - smb5-lib /sys/kernel/fast_charge sysfs: already patched; skipping")
+    else:
+        sysfs_block = (
+            "\n\nstatic ssize_t force_fast_charge_show(struct kobject *kobj,\n"
+            "\t\tstruct kobj_attribute *attr, char *buf)\n"
+            "{\n"
+            '\treturn scnprintf(buf, PAGE_SIZE, "%d\\n", force_fast_charge);\n'
+            "}\n\n"
+            "static ssize_t force_fast_charge_store(struct kobject *kobj,\n"
+            "\t\tstruct kobj_attribute *attr, const char *buf, size_t count)\n"
+            "{\n"
+            "\tint val;\n\n"
+            "\tif (kstrtoint(buf, 10, &val) == 0 && (val == 0 || val == 1))\n"
+            "\t\tforce_fast_charge = val;\n\n"
+            "\treturn count;\n"
+            "}\n\n"
+            "static struct kobj_attribute force_fast_charge_attr =\n"
+            "\t__ATTR(force_fast_charge, 0664, force_fast_charge_show, force_fast_charge_store);\n\n"
+            "static struct attribute *fast_charge_attrs[] = {\n"
+            "\t&force_fast_charge_attr.attr,\n"
+            "\tNULL,\n"
+            "};\n\n"
+            "static struct attribute_group fast_charge_attr_group = {\n"
+            "\t.attrs = fast_charge_attrs,\n"
+            "};\n\n"
+            "static int __init cos17_fastchg_init(void)\n"
+            "{\n"
+            "\tstruct kobject *fast_charge_kobj;\n\n"
+            '\tfast_charge_kobj = kobject_create_and_add("fast_charge", kernel_kobj);\n'
+            "\tif (!fast_charge_kobj)\n"
+            "\t\treturn -ENOMEM;\n\n"
+            "\tif (sysfs_create_group(fast_charge_kobj, &fast_charge_attr_group))\n"
+            "\t\tkobject_put(fast_charge_kobj);\n\n"
+            "\treturn 0;\n"
+            "}\n"
+            "late_initcall(cos17_fastchg_init);\n"
         )
+        smb = smb.rstrip() + sysfs_block
+        print("   - smb5-lib /sys/kernel/fast_charge sysfs: patched")
+
+    smb_path.write_text(smb, encoding="utf-8")
+
+    print("-> Patching drivers/power/supply/qcom/qpnp-smb5.c...")
+    qpnp = qpnp_path.read_text(encoding="utf-8")
+    qpnp = replace_once(
+        qpnp,
+        "disable_thermal, disable_thermal, bool, 0600",
+        "disable_thermal, disable_thermal, bool, 0644",
+        "qpnp-smb5 disable_thermal 0644",
+    )
+    qpnp_path.write_text(qpnp, encoding="utf-8")
+
+
+def patch_ln8000_charger() -> None:
+    """Fix LN8000 uevent (-EINVAL), standby fault=0x5, and 100ms dmesg spam."""
+    ln_path = pathlib.Path("drivers/power/supply/ti/ln8000_charger.c")
+    if not ln_path.is_file():
+        print(f"ERROR: {ln_path} not found", file=sys.stderr)
         sys.exit(1)
 
-    ksu_path.write_text(text.replace(target, guarded, 1), encoding="utf-8")
-    print("-> Patched KernelSU/kernel/hook/lsm_hooks.c (guard NULL init_session_keyring)")
+    print("-> Patching drivers/power/supply/ti/ln8000_charger.c...")
+    ln = ln_path.read_text(encoding="utf-8")
+
+    # 1. Handle POWER_SUPPLY_PROP_TI_SET_BUS_PROTECTION_FOR_QC3 in get_property
+    ln = replace_once(
+        ln,
+        "    case POWER_SUPPLY_PROP_MODEL_NAME:\n"
+        '        val->strval = "bq2597x-standalone";\n'
+        "        break;",
+        "    case POWER_SUPPLY_PROP_TI_SET_BUS_PROTECTION_FOR_QC3:\n"
+        "        val->intval = 0;\n"
+        "        break;\n"
+        "    case POWER_SUPPLY_PROP_MODEL_NAME:\n"
+        '        val->strval = "bq2597x-standalone";\n'
+        "        break;",
+        "ln8000 get_property TI_SET_BUS_PROTECTION_FOR_QC3",
+    )
+
+    # 2. Avoid spurious fault=0x5 while standby
+    ln = replace_once(
+        ln,
+        "    if (info->volt_qual == 0) {\n"
+        "        fault  |= ((1 << BAT_OVP_FAULT_SHIFT) | \n"
+        "                   (1 << BUS_OVP_FAULT_SHIFT));\n"
+        "    }",
+        "    if (info->volt_qual == 0 && info->chg_en) {\n"
+        "        fault  |= ((1 << BAT_OVP_FAULT_SHIFT) | \n"
+        "                   (1 << BUS_OVP_FAULT_SHIFT));\n"
+        "    }",
+        "ln8000 standby volt_qual fault guard",
+    )
+
+    # 3. Demote 100ms polling ln_info calls to ln_dbg
+    ln = replace_once(
+        ln,
+        '    ln_info("adc_vin=%d(th=%d), adc_iin=%d(th=%d), adc_vbat=%d(th=%d), v_offset=%d\\n",',
+        '    ln_dbg("adc_vin=%d(th=%d), adc_iin=%d(th=%d), adc_vbat=%d(th=%d), v_offset=%d\\n",',
+        "ln8000 silence adc polling log",
+    )
+    ln = replace_once(
+        ln,
+        '    ln_info("st:0x%x:0x%x:0x%x:0x%x alarm=0x%x\\n", val[0], val[1], val[2], val[3], alarm);',
+        '    ln_dbg("st:0x%x:0x%x:0x%x:0x%x alarm=0x%x\\n", val[0], val[1], val[2], val[3], alarm);',
+        "ln8000 silence st/alarm polling log",
+    )
+    ln = replace_once(
+        ln,
+        '        ln_info("fault=0x%x\\n", fault);',
+        '        ln_dbg("fault=0x%x\\n", fault);',
+        "ln8000 silence fault polling log",
+    )
+    ln = replace_once(
+        ln,
+        '        ln_info("ti_die_temperature: adc_tdie=%d\\n", val->intval);',
+        '        ln_dbg("ti_die_temperature: adc_tdie=%d\\n", val->intval);',
+        "ln8000 silence die_temp polling log",
+    )
+
+    ln_path.write_text(ln, encoding="utf-8")
+
+
+def patch_pd_policy_manager() -> None:
+    """Remove 90% CP cutoff and silence 100ms polling dmesg spam in pd_policy_manager."""
+    pd_path = pathlib.Path("drivers/power/supply/ti/pd_policy_manager.c")
+    if not pd_path.is_file():
+        print(f"ERROR: {pd_path} not found", file=sys.stderr)
+        sys.exit(1)
+
+    print("-> Patching drivers/power/supply/ti/pd_policy_manager.c...")
+    pd = pd_path.read_text(encoding="utf-8")
+
+    # 1. Remove early capacity > 90 cutoff (match voltage-based CV taper)
+    pd = replace_once(
+        pd,
+        '\t\t} else if (pdpm->cp.vbat_volt > pm_config.bat_volt_lp_lmt - 50 || capacity > 90) {\n'
+        '\t\t\tpr_info("batt_volt %d or capacity is too high for cp, charging with switch charger\\n",',
+        '\t\t} else if (pdpm->cp.vbat_volt > pm_config.bat_volt_lp_lmt - 50) {\n'
+        '\t\t\tpr_info("batt_volt %d is too high for cp, charging with switch charger\\n",',
+        "pd_policy_manager remove capacity > 90 cutoff",
+    )
+
+    # 2. Demote high-frequency 100ms polling pr_info logs to pr_debug
+    spam_replacements = [
+        (
+            '\tpr_info("battery capacity is : %d\\n", pval.intval);',
+            '\tpr_debug("battery capacity is : %d\\n", pval.intval);',
+            "pdpm silence capacity log",
+        ),
+        (
+            '\tpr_info("bq_input_suspend: %d\\n", bq_input_suspend);',
+            '\tpr_debug("bq_input_suspend: %d\\n", bq_input_suspend);',
+            "pdpm silence bq_input_suspend log",
+        ),
+        (
+            '\tbatt_temp = pval.intval;\n'
+            '\tpr_info("batt_temp: %d\\n", batt_temp);',
+            '\tbatt_temp = pval.intval;\n'
+            '\tpr_debug("batt_temp: %d\\n", batt_temp);',
+            "pdpm silence batt_temp log",
+        ),
+        (
+            '\tpr_info("warm_thres: %d\\n", warm_thres);\n'
+            '\tpr_info("cool_thres: %d\\n", cool_thres);',
+            '\tpr_debug("warm_thres: %d\\n", warm_thres);\n'
+            '\tpr_debug("cool_thres: %d\\n", cool_thres);',
+            "pdpm silence warm/cool thres log",
+        ),
+        (
+            '\t\tpr_info("is_temp_out_fc2_range:%d\\n", pdpm->is_temp_out_fc2_range);',
+            '\t\tpr_debug("is_temp_out_fc2_range:%d\\n", pdpm->is_temp_out_fc2_range);',
+            "pdpm silence is_temp_out_fc2_range entry log",
+        ),
+        (
+            '\t\t\tpr_info("curr_ibus_lmt:%d\\n", curr_ibus_lmt);',
+            '\t\t\tpr_debug("curr_ibus_lmt:%d\\n", curr_ibus_lmt);',
+            "pdpm silence curr_ibus_lmt log",
+        ),
+        (
+            '\t\t\tpr_info("thermal too high or batt temp is out of fc2 range, waiting...\\n");',
+            '\t\t\tpr_debug("thermal too high or batt temp is out of fc2 range, waiting...\\n");',
+            "pdpm silence thermal waiting log",
+        ),
+        (
+            '\tpr_info("%s:pd_bat_volt_lp_lmt=%d, vbatt_now=%d\\n",',
+            '\tpr_debug("%s:pd_bat_volt_lp_lmt=%d, vbatt_now=%d\\n",',
+            "pdpm silence workfunc vbatt_now log",
+        ),
+    ]
+    for old, new, lbl in spam_replacements:
+        pd = replace_once(pd, old, new, lbl)
+
+    pd_path.write_text(pd, encoding="utf-8")
 
 
 def main() -> None:
     print("==> Applying upstream kernel source patches...")
     patch_zram_sysctl()
     patch_bakasu_key_permission()
+    patch_smb5_charging()
+    patch_ln8000_charger()
+    patch_pd_policy_manager()
     print("==> All source patches applied successfully!")
 
 

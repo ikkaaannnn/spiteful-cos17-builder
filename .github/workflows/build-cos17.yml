@@ -27,7 +27,7 @@ on:
       include_dtbo:
         description: "Include dtbo.img inside AnyKernel3 zip (false preserves stock ColorOS 17 dtbo)"
         required: true
-        default: false
+        default: true
         type: boolean
       thinlto:
         description: "Enable Clang ThinLTO"
@@ -51,7 +51,7 @@ jobs:
       KERNEL_BRANCH: ${{ inputs.kernel_branch || 'staging-buildout' }}
       TOOLCHAIN: ${{ inputs.toolchain || 'aosp-clang' }}
       USE_PSI: ${{ inputs.use_psi != '' && inputs.use_psi || 'true' }}
-      INCLUDE_DTBO: ${{ inputs.include_dtbo != '' && inputs.include_dtbo || 'false' }}
+      INCLUDE_DTBO: ${{ inputs.include_dtbo != '' && inputs.include_dtbo || 'true' }}
       THINLTO: ${{ inputs.thinlto != '' && inputs.thinlto || 'true' }}
       CREATE_RELEASE: ${{ inputs.create_release != '' && inputs.create_release || 'false' }}
       ZRAM_LZ4_DEFAULT: "true"

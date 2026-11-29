@@ -19,7 +19,7 @@ Repository ini menyiapkan build otomatis via **GitHub Actions (`ubuntu-latest`)*
    - Menambahkan `device.name3=OP595DL1` (karena ColorOS 17 melaporkan `ro.product.device=OP595DL1`).
    - Menyetel `supported.versions=14-17` (karena ColorOS 17 melaporkan Android `17`).
    - Memakai `split_boot;` + `flash_boot;` + `PATCH_VBMETA_FLAG=auto;` agar ramdisk & fstab ColorOS 17 tidak rusak/tertulis ulang.
-   - Default `include_dtbo=false` (sama seperti `VantomKernel_COS17`, mempertahankan `dtbo` bawaan ROM; `dtbo.img` tetap disertakan terpisah di artifact build).
+   - Default `include_dtbo=true` (menyertakan `dtbo.img` hasil build di dalam zip AnyKernel3 untuk mem-flash `boot` + `dtbo` sekaligus).
 
 ---
 

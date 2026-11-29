@@ -651,7 +651,7 @@ def patch_active_drain() -> None:
 
 
 def patch_device_kernel_bugs() -> None:
-    """Fix live kernel bugs found on device (power_supply -22, NQ-NCI spam, __local_bh_enable_ip WARN)."""
+    """Fix live kernel bugs found on device (power_supply -22, NQ-NCI/I2C spam)."""
     print("-> Patching live device kernel bugs...")
 
     # 1. Fix power_supply main driver reporting health property: -22 (-EINVAL)
@@ -691,19 +691,6 @@ def patch_device_kernel_bugs() -> None:
             if i2c_patched != i2c_text:
                 i2c_file.write_text(i2c_patched, encoding="utf-8")
                 print(f"   - Patched {i2c_file} (i2c error log to dev_dbg)")
-
-    # 4. Fix __local_bh_enable_ip WARNING in hrtimer_quiesce_cpu / __migrate_hrtimers
-    hrt_path = pathlib.Path("kernel/time/hrtimer.c")
-    if hrt_path.is_file():
-        hrt = hrt_path.read_text(encoding="utf-8")
-        hrt_patched = re.sub(
-            r'(\s+)(_?local_bh_enable\s*\(\s*\)\s*;)',
-            r'\1if (!in_irq() && !irqs_disabled())\n\1\2',
-            hrt,
-        )
-        if hrt_patched != hrt:
-            hrt_path.write_text(hrt_patched, encoding="utf-8")
-            print("   - Patched kernel/time/hrtimer.c (guarded local_bh_enable with !in_irq() && !irqs_disabled())")
 
 
 def main() -> None:

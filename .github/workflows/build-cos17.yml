@@ -27,7 +27,7 @@ on:
       include_dtbo:
         description: "Include dtbo.img inside AnyKernel3 zip (false preserves stock ColorOS 17 dtbo)"
         required: true
-        default: true
+        default: false
         type: boolean
       thinlto:
         description: "Enable Clang ThinLTO"
@@ -51,11 +51,11 @@ jobs:
       KERNEL_BRANCH: ${{ inputs.kernel_branch || 'staging-buildout' }}
       TOOLCHAIN: ${{ inputs.toolchain || 'aosp-clang' }}
       USE_PSI: ${{ inputs.use_psi != '' && inputs.use_psi || 'true' }}
-      INCLUDE_DTBO: ${{ inputs.include_dtbo != '' && inputs.include_dtbo || 'true' }}
+      INCLUDE_DTBO: ${{ inputs.include_dtbo != '' && inputs.include_dtbo || 'false' }}
       THINLTO: ${{ inputs.thinlto != '' && inputs.thinlto || 'true' }}
       CREATE_RELEASE: ${{ inputs.create_release != '' && inputs.create_release || 'false' }}
       ZRAM_LZ4_DEFAULT: "true"
-      LOCALVERSION_TAG: "-COS17-Kernel-v8.2"
+      LOCALVERSION_TAG: "-COS17-Kernel-v8.3"
       KBUILD_BUILD_USER: "cos17"
       KBUILD_BUILD_HOST: "spiteful"
       ARCH: "arm64"
@@ -193,11 +193,11 @@ jobs:
           find AnyKernel3 -type f -name "*.sh" -exec sed -i '1s|^#!/sbin/sh|#!/system/bin/sh|' {} + || true
 
           if [ "${KERNEL_BRANCH}" = "staging-buildout" ]; then
-            KSTR="COS17-Kernel v8.2 (tbyool ${SHORT_SHA} | BakaSU + SuSFS v2.4.0 + NoMount)"
-            ZIP_NAME="COS17_Kernel_v8.2_sweet_BakaSU_SuSFS_NoMount_${BUILD_DATE}_${SHORT_SHA}.zip"
+            KSTR="COS17-Kernel v8.3 (tbyool ${SHORT_SHA} | BakaSU + SuSFS v2.4.0 + NoMount)"
+            ZIP_NAME="COS17_Kernel_v8.3_sweet_BakaSU_SuSFS_NoMount_${BUILD_DATE}_${SHORT_SHA}.zip"
           else
-            KSTR="COS17-Kernel v8.2 (tbyool ${KERNEL_BRANCH} ${SHORT_SHA})"
-            ZIP_NAME="COS17_Kernel_v8.2_sweet_${KERNEL_BRANCH//\//_}_${BUILD_DATE}_${SHORT_SHA}.zip"
+            KSTR="COS17-Kernel v8.3 (tbyool ${KERNEL_BRANCH} ${SHORT_SHA})"
+            ZIP_NAME="COS17_Kernel_v8.3_sweet_${KERNEL_BRANCH//\//_}_${BUILD_DATE}_${SHORT_SHA}.zip"
           fi
 
           cp "${GITHUB_WORKSPACE}/anykernel/anykernel.sh" AnyKernel3/anykernel.sh
@@ -249,8 +249,8 @@ jobs:
         if: ${{ env.CREATE_RELEASE == 'true' }}
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: cos17-v8.2-${{ env.BUILD_DATE }}-${{ env.SHORT_SHA }}
-          name: COS17 Kernel v8.2 (${{ env.SHORT_SHA }})
+          tag_name: cos17-v8.3-${{ env.BUILD_DATE }}-${{ env.SHORT_SHA }}
+          name: COS17 Kernel v8.3 (${{ env.SHORT_SHA }})
           body_path: release_out/build_info.txt
           files: |
             release_out/${{ env.ZIP_NAME }}

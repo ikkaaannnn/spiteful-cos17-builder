@@ -22,6 +22,24 @@ def replace_once(text: str, old: str, new: str, label: str) -> str:
     return text.replace(old, new, 1)
 
 
+def replace_optional(text: str, old: str, new: str, label: str) -> str:
+    """Replace `old` with `new` if `old` is present, skipping gracefully if not found."""
+    if old not in text:
+        if new in text:
+            print(f"   - {label}: already patched; skipping")
+        else:
+            print(f"   - {label}: target pattern not present in source; skipping")
+        return text
+    count = text.count(old)
+    if count == 1:
+        print(f"   - {label}: patched")
+        return text.replace(old, new, 1)
+    print(
+        f"   - {label}: expected 1 occurrence, found {count}; skipping optional patch"
+    )
+    return text
+
+
 def patch_zram_sysctl() -> None:
     """Add missing {} sentinel terminator to zram_sysctl_table in zram_drv.c."""
     zram_path = pathlib.Path("drivers/block/zram/zram_drv.c")
@@ -380,7 +398,7 @@ def patch_thermal_sched_cooling() -> None:
         "\ttunables->rate_limit_us = 4000;",
         "schedutil rate_limit_us 4000",
     )
-    su = replace_once(
+    su = replace_optional(
         su,
         "\ttunables->response_time_ms = cpumask_test_cpu(policy->cpu, cpu_lp_mask) ?\n"
         "\t\tsugov_calc_freq_response_ms(sg_policy) :\n"

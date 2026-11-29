@@ -44,6 +44,8 @@ scripts/config --file "${CFG}" \
   --set-str CPUSET_BG "0-3" \
   --set-str CPUSET_SYSTEM_BG "0-3" \
   --disable SCHED_AUTOGROUP \
+  --enable MQ_IOSCHED_DEADLINE \
+  --enable MQ_IOSCHED_KYBER \
   --enable WQ_POWER_EFFICIENT_DEFAULT \
   --disable SCHED_STACK_END_CHECK \
   --disable DEBUG_LIST \
@@ -183,6 +185,8 @@ assert_cfg 'CONFIG_CPUSET_FOREGROUND_WINDOW="0-5"'
 assert_cfg 'CONFIG_CPUSET_BG="0-3"'
 assert_cfg 'CONFIG_CPUSET_SYSTEM_BG="0-3"'
 assert_disabled "CONFIG_SCHED_AUTOGROUP"
+assert_cfg "CONFIG_MQ_IOSCHED_DEADLINE=y"
+assert_cfg "CONFIG_MQ_IOSCHED_KYBER=y"
 assert_cfg "CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y"
 
 # Active drain (v7): drop scheduler/list debug overhead, enable per-CPU SLUB partials

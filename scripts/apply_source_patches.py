@@ -596,6 +596,42 @@ def patch_vidc_tracepoints() -> None:
     vidc_path.write_text(vidc, encoding="utf-8")
 
 
+def patch_active_drain() -> None:
+    """v7 active-drain fixes: Adreno TZ busy-time scaling and CASS little-core tie-break."""
+    tz_path = pathlib.Path("drivers/devfreq/governor_msm_adreno_tz.c")
+    cass_path = pathlib.Path("kernel/sched/cass.c")
+    for p in (tz_path, cass_path):
+        if not p.is_file():
+            print(f"ERROR: {p} not found", file=sys.stderr)
+            sys.exit(1)
+
+    # busy_time * refresh_rate / 30 reports 2x (60Hz) / 4x (120Hz) GPU load to TZ DCVS,
+    # pinning the GPU at 650-800 MHz even on idle launcher. Normalise to 60Hz cadence.
+    print("-> Patching drivers/devfreq/governor_msm_adreno_tz.c...")
+    tz = tz_path.read_text(encoding="utf-8")
+    tz = replace_once(
+        tz,
+        "\t\tscm_data[2] = priv->bin.busy_time * refresh_rate / 30;\n",
+        "\t\tscm_data[2] = (priv->bin.busy_time * refresh_rate) / 60;\n",
+        "adreno_tz busy_time scale /60",
+    )
+    tz_path.write_text(tz, encoding="utf-8")
+
+    # CASS tie-break preferred higher capacity, waking idle big cores (cpu6/7) for
+    # light tasks. Prefer the lower-capacity (more efficient) CPU instead.
+    print("-> Patching kernel/sched/cass.c...")
+    cass = cass_path.read_text(encoding="utf-8")
+    cass = replace_once(
+        cass,
+        "\t/* Prefer the CPU with higher capacity */\n"
+        "\tif (cass_cmp(a->cap, b->cap))\n",
+        "\t/* Prefer the more energy-efficient (lower capacity) CPU on ties */\n"
+        "\tif (cass_cmp(b->cap, a->cap))\n",
+        "cass prefer lower capacity on tie",
+    )
+    cass_path.write_text(cass, encoding="utf-8")
+
+
 def main() -> None:
     print("==> Applying upstream kernel source patches...")
     patch_zram_sysctl()
@@ -607,6 +643,7 @@ def main() -> None:
     patch_rcu_nohz_compat()
     patch_sched_tracepoints()
     patch_vidc_tracepoints()
+    patch_active_drain()
     print("==> All source patches applied successfully!")
 
 

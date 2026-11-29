@@ -7,7 +7,7 @@ set -euo pipefail
 
 USE_PSI="${USE_PSI:-true}"
 ZRAM_LZ4_DEFAULT="${ZRAM_LZ4_DEFAULT:-true}"
-LOCALVERSION_TAG="${LOCALVERSION_TAG:--Spiteful-COS17-v6}"
+LOCALVERSION_TAG="${LOCALVERSION_TAG:--Spiteful-COS17-v7}"
 THINLTO="${THINLTO:-true}"
 KERNEL_BRANCH="${KERNEL_BRANCH:-staging-buildout}"
 
@@ -42,6 +42,10 @@ scripts/config --file "${CFG}" \
   --set-str CPUSET_FG "0-5" \
   --set-str CPUSET_FOREGROUND_WINDOW "0-5" \
   --enable WQ_POWER_EFFICIENT_DEFAULT \
+  --disable SCHED_STACK_END_CHECK \
+  --disable DEBUG_LIST \
+  --disable BUG_ON_DATA_CORRUPTION \
+  --enable SLUB_CPU_PARTIAL \
   --enable FTRACE \
   --enable ENABLE_DEFAULT_TRACERS \
   --enable TRACING \
@@ -174,6 +178,10 @@ assert_cfg "CONFIG_RCU_FAST_NO_HZ=y"
 assert_cfg 'CONFIG_CPUSET_FG="0-5"'
 assert_cfg 'CONFIG_CPUSET_FOREGROUND_WINDOW="0-5"'
 assert_cfg "CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y"
+
+# Active drain (v7): drop scheduler/list debug overhead, enable per-CPU SLUB partials
+assert_disabled "CONFIG_SCHED_STACK_END_CHECK"
+assert_cfg "CONFIG_SLUB_CPU_PARTIAL=y"
 
 # TraceFS & gpu_mem_total tracepoint (prevents gpuservice 30s GpuMem::initialize stall -> PreCacheService SIGSEGV)
 assert_cfg "CONFIG_FTRACE=y"

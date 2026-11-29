@@ -659,7 +659,7 @@ def patch_device_kernel_bugs() -> None:
     if psy_path.is_file():
         psy = psy_path.read_text(encoding="utf-8")
         psy_patched = re.sub(
-            r'dev_err\s*\(\s*&psy->dev\s*,\s*"driver failed to report `%s\' property: %d\\n"\s*,\s*power_supply_property_name\(psp\)\s*,\s*ret\s*\);',
+            r'dev_err\s*\(\s*&psy->dev\s*,\s*"driver failed to report [`\']%s[\`] property: %d\\n"\s*,\s*power_supply_property_name\(psp\)\s*,\s*ret\s*\);',
             'if (psp == POWER_SUPPLY_PROP_HEALTH) return sprintf(buf, "%s\\n", "Good");\n\t\tdev_dbg(&psy->dev, "driver failed to report `%s\' property: %d\\n", power_supply_property_name(psp), ret);',
             psy,
         )
@@ -683,6 +683,14 @@ def patch_device_kernel_bugs() -> None:
     for i2c_file in pathlib.Path("drivers/i2c").rglob("*.c"):
         i2c_text = i2c_file.read_text(encoding="utf-8")
         if "i2c error :" in i2c_text:
+            i2c_patched = re.sub(
+                r'(dev_err|GENI_SE_ERR|dev_info)\s*\(([^,]+,\s*"[^"]*i2c error :[^"]*")',
+                r'dev_dbg(\2',
+                i2c_text,
+            )
+            if i2c_patched != i2c_text:
+                i2c_file.write_text(i2c_patched, encoding="utf-8")
+                print(f"   - Patched {i2c_file} (i2c error log to dev_dbg)")
             i2c_patched = re.sub(
                 r'(dev_err|GENI_SE_ERR)\s*\(([^,]+,\s*"[^"]*i2c error :[^"]*")',
                 r'dev_dbg(\2',

@@ -422,6 +422,18 @@ def patch_thermal_sched_cooling() -> None:
         "\t\t\t\t1804800\t148",
         "sdmmagpie.dtsi stock Little-cluster EAS energy model",
     )
+    dts = replace_optional(
+        dts,
+        "qcom,input-boost-freq = <0 1324800 6 1804800>;",
+        "qcom,input-boost-freq = <0 1324800 6 1171200>;",
+        "sdmmagpie.dtsi cap Big-core touch boost to 1.17GHz",
+    )
+    dts = replace_optional(
+        dts,
+        "qcom,input-boost-ms = <80>;",
+        "qcom,input-boost-ms = <20>;",
+        "sdmmagpie.dtsi shorten touch boost duration to 20ms",
+    )
     dts_path.write_text(dts, encoding="utf-8")
 
     print("-> Patching arch/arm64/boot/dts/qcom/sdmmagpie-thermal.dtsi...")

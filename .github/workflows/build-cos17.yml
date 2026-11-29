@@ -55,7 +55,7 @@ jobs:
       THINLTO: ${{ inputs.thinlto != '' && inputs.thinlto || 'true' }}
       CREATE_RELEASE: ${{ inputs.create_release != '' && inputs.create_release || 'false' }}
       ZRAM_LZ4_DEFAULT: "true"
-      LOCALVERSION_TAG: "-COS17-Kernel-v8.5"
+      LOCALVERSION_TAG: "-COS17-Kernel-v8.6"
       KBUILD_BUILD_USER: "cos17"
       KBUILD_BUILD_HOST: "spiteful"
       ARCH: "arm64"
@@ -193,11 +193,11 @@ jobs:
           find AnyKernel3 -type f -name "*.sh" -exec sed -i '1s|^#!/sbin/sh|#!/system/bin/sh|' {} + || true
 
           if [ "${KERNEL_BRANCH}" = "staging-buildout" ]; then
-            KSTR="COS17-Kernel v8.5 (tbyool ${SHORT_SHA} | BakaSU + SuSFS v2.4.0 + NoMount)"
-            ZIP_NAME="COS17_Kernel_v8.5_sweet_BakaSU_SuSFS_NoMount_${BUILD_DATE}_${SHORT_SHA}.zip"
+            KSTR="COS17-Kernel v8.6 (tbyool ${SHORT_SHA} | BakaSU + SuSFS v2.4.0 + NoMount)"
+            ZIP_NAME="COS17_Kernel_v8.6_sweet_BakaSU_SuSFS_NoMount_${BUILD_DATE}_${SHORT_SHA}.zip"
           else
-            KSTR="COS17-Kernel v8.5 (tbyool ${KERNEL_BRANCH} ${SHORT_SHA})"
-            ZIP_NAME="COS17_Kernel_v8.5_sweet_${KERNEL_BRANCH//\//_}_${BUILD_DATE}_${SHORT_SHA}.zip"
+            KSTR="COS17-Kernel v8.6 (tbyool ${KERNEL_BRANCH} ${SHORT_SHA})"
+            ZIP_NAME="COS17_Kernel_v8.6_sweet_${KERNEL_BRANCH//\//_}_${BUILD_DATE}_${SHORT_SHA}.zip"
           fi
 
           cp "${GITHUB_WORKSPACE}/anykernel/anykernel.sh" AnyKernel3/anykernel.sh
@@ -249,8 +249,8 @@ jobs:
         if: ${{ env.CREATE_RELEASE == 'true' }}
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: cos17-v8.5-${{ env.BUILD_DATE }}-${{ env.SHORT_SHA }}
-          name: COS17 Kernel v8.5 (${{ env.SHORT_SHA }})
+          tag_name: cos17-v8.6-${{ env.BUILD_DATE }}-${{ env.SHORT_SHA }}
+          name: COS17 Kernel v8.6 (${{ env.SHORT_SHA }})
           body_path: release_out/build_info.txt
           files: |
             release_out/${{ env.ZIP_NAME }}

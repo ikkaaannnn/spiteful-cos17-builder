@@ -7,7 +7,7 @@ set -euo pipefail
 
 USE_PSI="${USE_PSI:-true}"
 ZRAM_LZ4_DEFAULT="${ZRAM_LZ4_DEFAULT:-true}"
-LOCALVERSION_TAG="${LOCALVERSION_TAG:--COS17-Kernel-v8.5}"
+LOCALVERSION_TAG="${LOCALVERSION_TAG:--COS17-Kernel-v8.6}"
 THINLTO="${THINLTO:-true}"
 KERNEL_BRANCH="${KERNEL_BRANCH:-staging-buildout}"
 
@@ -41,6 +41,9 @@ scripts/config --file "${CFG}" \
   --enable RCU_FAST_NO_HZ \
   --set-str CPUSET_FG "0-5" \
   --set-str CPUSET_FOREGROUND_WINDOW "0-5" \
+  --set-str CPUSET_BG "0-3" \
+  --set-str CPUSET_SYSTEM_BG "0-3" \
+  --disable SCHED_AUTOGROUP \
   --enable WQ_POWER_EFFICIENT_DEFAULT \
   --disable SCHED_STACK_END_CHECK \
   --disable DEBUG_LIST \
@@ -177,6 +180,9 @@ assert_cfg "CONFIG_RCU_NOCB_CPU=y"
 assert_cfg "CONFIG_RCU_FAST_NO_HZ=y"
 assert_cfg 'CONFIG_CPUSET_FG="0-5"'
 assert_cfg 'CONFIG_CPUSET_FOREGROUND_WINDOW="0-5"'
+assert_cfg 'CONFIG_CPUSET_BG="0-3"'
+assert_cfg 'CONFIG_CPUSET_SYSTEM_BG="0-3"'
+assert_disabled "CONFIG_SCHED_AUTOGROUP"
 assert_cfg "CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y"
 
 # Active drain (v7): drop scheduler/list debug overhead, enable per-CPU SLUB partials

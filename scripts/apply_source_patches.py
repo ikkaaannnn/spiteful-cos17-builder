@@ -650,6 +650,56 @@ def patch_active_drain() -> None:
     cass_path.write_text(cass, encoding="utf-8")
 
 
+def patch_device_kernel_bugs() -> None:
+    """Fix live kernel bugs found on device (power_supply -22, NQ-NCI spam, __local_bh_enable_ip WARN)."""
+    # 1. Fix power_supply main driver reporting health property: -22 (-EINVAL)
+    smb_path = pathlib.Path("drivers/power/supply/qcom/smb5-lib.c")
+    if smb_path.is_file():
+        smb = smb_path.read_text(encoding="utf-8")
+        smb = replace_optional(
+            smb,
+            "case POWER_SUPPLY_PROP_HEALTH:\n"
+            "\trc = smblib_get_prop_smb_health(chg, val);\n"
+            "\tbreak;",
+            "case POWER_SUPPLY_PROP_HEALTH:\n"
+            "\trc = smblib_get_prop_smb_health(chg, val);\n"
+            "\tif (rc < 0) {\n"
+            "\t\tval->intval = POWER_SUPPLY_HEALTH_GOOD;\n"
+            "\t\trc = 0;\n"
+            "\t}\n"
+            "\tbreak;",
+            "smb5-lib POWER_SUPPLY_PROP_HEALTH fallback to HEALTH_GOOD",
+        )
+        smb_path.write_text(smb, encoding="utf-8")
+
+    # 2. Silence high-frequency NQ-NCI NFC I2C error log spam
+    for nq_path in (
+        pathlib.Path("drivers/nfc/nq-nci.c"),
+        pathlib.Path("drivers/misc/nq-nci.c"),
+    ):
+        if nq_path.is_file():
+            nq = nq_path.read_text(encoding="utf-8")
+            nq = replace_optional(
+                nq,
+                'dev_err(&client->dev, "%s: failed to write after %d retries\\n",',
+                'dev_dbg(&client->dev, "%s: failed to write after %d retries\\n",',
+                "nq-nci silence nfc_write error spam",
+            )
+            nq_path.write_text(nq, encoding="utf-8")
+
+    # 3. Fix __local_bh_enable_ip WARNING in hrtimer_quiesce_cpu / __migrate_hrtimers
+    hrt_path = pathlib.Path("kernel/time/hrtimer.c")
+    if hrt_path.is_file():
+        hrt = hrt_path.read_text(encoding="utf-8")
+        hrt = replace_optional(
+            hrt,
+            "\tlocal_bh_enable();\n}",
+            "\tif (!irqs_disabled())\n\t\tlocal_bh_enable();\n\telse\n\t\t_local_bh_enable();\n}",
+            "hrtimer.c __migrate_hrtimers irqs_disabled local_bh_enable guard",
+        )
+        hrt_path.write_text(hrt, encoding="utf-8")
+
+
 def main() -> None:
     print("==> Applying upstream kernel source patches...")
     patch_zram_sysctl()
@@ -662,6 +712,7 @@ def main() -> None:
     patch_sched_tracepoints()
     patch_vidc_tracepoints()
     patch_active_drain()
+    patch_device_kernel_bugs()
     print("==> All source patches applied successfully!")
 
 

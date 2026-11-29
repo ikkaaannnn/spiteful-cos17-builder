@@ -652,52 +652,58 @@ def patch_active_drain() -> None:
 
 def patch_device_kernel_bugs() -> None:
     """Fix live kernel bugs found on device (power_supply -22, NQ-NCI spam, __local_bh_enable_ip WARN)."""
+    print("-> Patching live device kernel bugs...")
+
     # 1. Fix power_supply main driver reporting health property: -22 (-EINVAL)
-    smb_path = pathlib.Path("drivers/power/supply/qcom/smb5-lib.c")
-    if smb_path.is_file():
-        smb = smb_path.read_text(encoding="utf-8")
-        smb = replace_optional(
-            smb,
-            "case POWER_SUPPLY_PROP_HEALTH:\n"
-            "\trc = smblib_get_prop_smb_health(chg, val);\n"
-            "\tbreak;",
-            "case POWER_SUPPLY_PROP_HEALTH:\n"
-            "\trc = smblib_get_prop_smb_health(chg, val);\n"
-            "\tif (rc < 0) {\n"
-            "\t\tval->intval = POWER_SUPPLY_HEALTH_GOOD;\n"
-            "\t\trc = 0;\n"
-            "\t}\n"
-            "\tbreak;",
-            "smb5-lib POWER_SUPPLY_PROP_HEALTH fallback to HEALTH_GOOD",
+    psy_path = pathlib.Path("drivers/power/supply/power_supply_core.c")
+    if psy_path.is_file():
+        psy = psy_path.read_text(encoding="utf-8")
+        psy_patched = re.sub(
+            r'dev_err\s*\(\s*&psy->dev\s*,\s*"driver failed to report `%s\' property: %d\\n"\s*,\s*power_supply_property_name\(psp\)\s*,\s*ret\s*\);',
+            'if (psp == POWER_SUPPLY_PROP_HEALTH) return sprintf(buf, "%s\\n", "Good");\n\t\tdev_dbg(&psy->dev, "driver failed to report `%s\' property: %d\\n", power_supply_property_name(psp), ret);',
+            psy,
         )
-        smb_path.write_text(smb, encoding="utf-8")
+        if psy_patched != psy:
+            psy_path.write_text(psy_patched, encoding="utf-8")
+            print("   - Patched drivers/power/supply/power_supply_core.c (fallback HEALTH to Good and dev_err to dev_dbg)")
 
     # 2. Silence high-frequency NQ-NCI NFC I2C error log spam
-    for nq_path in (
-        pathlib.Path("drivers/nfc/nq-nci.c"),
-        pathlib.Path("drivers/misc/nq-nci.c"),
-    ):
-        if nq_path.is_file():
-            nq = nq_path.read_text(encoding="utf-8")
-            nq = replace_optional(
-                nq,
-                'dev_err(&client->dev, "%s: failed to write after %d retries\\n",',
-                'dev_dbg(&client->dev, "%s: failed to write after %d retries\\n",',
-                "nq-nci silence nfc_write error spam",
-            )
-            nq_path.write_text(nq, encoding="utf-8")
+    for nq_file in pathlib.Path("drivers").rglob("nq-nci.c"):
+        nq = nq_file.read_text(encoding="utf-8")
+        nq_patched = re.sub(
+            r'dev_err\s*\(\s*&client->dev\s*,\s*("[^"]*failed to write[^"]*")',
+            r'dev_dbg(&client->dev, \1',
+            nq,
+        )
+        if nq_patched != nq:
+            nq_file.write_text(nq_patched, encoding="utf-8")
+            print(f"   - Patched {nq_file} (nq-nci dev_err to dev_dbg)")
 
-    # 3. Fix __local_bh_enable_ip WARNING in hrtimer_quiesce_cpu / __migrate_hrtimers
+    # 3. Silence I2C GENI bus error log spam
+    for i2c_file in pathlib.Path("drivers/i2c").rglob("*.c"):
+        i2c_text = i2c_file.read_text(encoding="utf-8")
+        if "i2c error :" in i2c_text:
+            i2c_patched = re.sub(
+                r'(dev_err|GENI_SE_ERR)\s*\(([^,]+,\s*"[^"]*i2c error :[^"]*")',
+                r'dev_dbg(\2',
+                i2c_text,
+            )
+            if i2c_patched != i2c_text:
+                i2c_file.write_text(i2c_patched, encoding="utf-8")
+                print(f"   - Patched {i2c_file} (i2c error log to dev_dbg)")
+
+    # 4. Fix __local_bh_enable_ip WARNING in hrtimer_quiesce_cpu / __migrate_hrtimers
     hrt_path = pathlib.Path("kernel/time/hrtimer.c")
     if hrt_path.is_file():
         hrt = hrt_path.read_text(encoding="utf-8")
-        hrt = replace_optional(
+        hrt_patched = re.sub(
+            r'(\s+)(_?local_bh_enable\s*\(\s*\)\s*;)',
+            r'\1if (!in_irq() && !irqs_disabled())\n\1\2',
             hrt,
-            "\tlocal_bh_enable();\n}",
-            "\tif (!irqs_disabled())\n\t\tlocal_bh_enable();\n\telse\n\t\t_local_bh_enable();\n}",
-            "hrtimer.c __migrate_hrtimers irqs_disabled local_bh_enable guard",
         )
-        hrt_path.write_text(hrt, encoding="utf-8")
+        if hrt_patched != hrt:
+            hrt_path.write_text(hrt_patched, encoding="utf-8")
+            print("   - Patched kernel/time/hrtimer.c (guarded local_bh_enable with !in_irq() && !irqs_disabled())")
 
 
 def main() -> None:

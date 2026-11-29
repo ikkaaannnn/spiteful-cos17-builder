@@ -35,7 +35,7 @@ git push -u origin main
 ```
 
 3. Setelah `git push`, workflow **`Build Spiteful Kernel for ColorOS 17`** akan otomatis berjalan (atau buka tab **Actions** → **Build Spiteful Kernel for ColorOS 17** → **Run workflow** untuk memilih opsi seperti `toolchain`, `use_psi`, `include_dtbo`, atau `create_release`).
-4. Setelah selesai (~8–12 menit), download artifact **`COS17_Kernel_v8_sweet_...zip`** dari halaman run GitHub Actions.
+4. Setelah selesai (~8–12 menit), download artifact **`Seijaku_v1.0_Hyoga_sweet_...zip`** dari halaman run GitHub Actions.
 
 ---
 

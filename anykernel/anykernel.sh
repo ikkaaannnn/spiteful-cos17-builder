@@ -19,15 +19,15 @@ supported.vendorpatchlevels=
 '; } # end properties
 
 ### AnyKernel install
-BLOCK=boot;
+BLOCK=auto;
 IS_SLOT_DEVICE=0;
 RAMDISK_COMPRESSION=auto;
-PATCH_VBMETA_FLAG=auto;
+PATCH_VBMETA_FLAG=0;
 
 # import functions/variables and setup patching - see for reference (DO NOT REMOVE)
 . tools/ak3-core.sh;
 
 # boot install
-split_boot;
-flash_boot;
+dump_boot;
+write_boot;
 ## end boot install

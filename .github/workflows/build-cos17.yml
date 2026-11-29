@@ -190,6 +190,7 @@ jobs:
         run: |
           git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git AnyKernel3
           rm -rf AnyKernel3/.git AnyKernel3/README.md AnyKernel3/modules AnyKernel3/patch AnyKernel3/ramdisk
+          find AnyKernel3 -type f -name "*.sh" -exec sed -i '1s|^#!/sbin/sh|#!/system/bin/sh|' {} + || true
 
           if [ "${KERNEL_BRANCH}" = "staging-buildout" ]; then
             KSTR="COS17-Kernel v8 (tbyool ${SHORT_SHA} | BakaSU + SuSFS v2.4.0 + NoMount)"
@@ -234,8 +235,8 @@ jobs:
           unzip -l "${GITHUB_WORKSPACE}/release_out/${ZIP_NAME}"
           grep -Fxq "device.name3=OP595DL1" AnyKernel3/anykernel.sh
           grep -Fxq "supported.versions=14-17" AnyKernel3/anykernel.sh
-          grep -Fxq "split_boot;" AnyKernel3/anykernel.sh
-          grep -Fxq "flash_boot;" AnyKernel3/anykernel.sh
+          grep -Fxq "dump_boot;" AnyKernel3/anykernel.sh
+          grep -Fxq "write_boot;" AnyKernel3/anykernel.sh
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4

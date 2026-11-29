@@ -136,20 +136,22 @@ def patch_smb5_charging() -> None:
         "smb5-lib force_fast_charge in set_sdp_current",
     )
 
-    # 3. Battery-temperature-gated thermal clamp in smblib_set_prop_system_temp_level
+    # 3. Battery-temperature-gated thermal clamp in smblib_set_prop_system_temp_level (< 42C strict limit)
     smb = replace_once(
         smb,
         "\tchg->system_temp_level = val->intval;\n\n"
         "\tif (!chg->use_bq_pump) {",
         "\tchg->system_temp_level = val->intval;\n"
-        "\tif (batt_temp.intval < 390 && chg->system_temp_level > 3)\n"
-        "\t\tchg->system_temp_level = 3;\n"
-        "\telse if (batt_temp.intval < 425 && chg->system_temp_level > 6)\n"
-        "\t\tchg->system_temp_level = 6;\n"
-        "\telse if (batt_temp.intval < 445 && chg->system_temp_level > 10)\n"
-        "\t\tchg->system_temp_level = 10;\n\n"
+        "\tif (batt_temp.intval < 375 && chg->system_temp_level > 2)\n"
+        "\t\tchg->system_temp_level = 2;\n"
+        "\telse if (batt_temp.intval < 395 && chg->system_temp_level > 5)\n"
+        "\t\tchg->system_temp_level = 5;\n"
+        "\telse if (batt_temp.intval < 410 && chg->system_temp_level > 8)\n"
+        "\t\tchg->system_temp_level = 8;\n"
+        "\telse if (batt_temp.intval >= 415 && chg->system_temp_level < 12)\n"
+        "\t\tchg->system_temp_level = 12;\n\n"
         "\tif (!chg->use_bq_pump) {",
-        "smb5-lib batt_temp-gated thermal clamp",
+        "smb5-lib strict <42C batt_temp-gated thermal clamp",
     )
 
     # 4. /sys/kernel/fast_charge/force_fast_charge sysfs interface
@@ -458,9 +460,9 @@ def patch_thermal_sched_cooling() -> None:
             f"sdmmagpie-thermal.dtsi {label} 85C",
         )
     skin_trips = [
-        ("gold_trip", "gold-trip", 50000, 0, 44000, 2000),
-        ("skin_gpu_trip", "skin-gpu-trip", 52000, 4000, 46000, 3000),
-        ("silver_trip", "silver-trip", 54000, 0, 48000, 2000),
+        ("gold_trip", "gold-trip", 50000, 0, 42000, 2000),
+        ("skin_gpu_trip", "skin-gpu-trip", 52000, 4000, 44000, 2000),
+        ("silver_trip", "silver-trip", 54000, 0, 46000, 2000),
     ]
     for label, node, old_t, old_h, new_t, new_h in skin_trips:
         th = replace_once(

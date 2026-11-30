@@ -784,8 +784,8 @@ def patch_touchscreen_charger_jitter() -> None:
             modified = True
             print(f"   - Patched {ts_file} (expanded charger supply type checks)")
 
-        # Add charging micro-jitter filter helper function before position reporting
-        if "ABS_MT_POSITION_X" in content and "charging_filter_coord" not in content:
+        # Add charging micro-jitter filter helper function at top-level after includes
+        if ts_file.name not in ("of_touchscreen.c", "touchscreen_core.c") and "ABS_MT_POSITION_X" in content and "charging_filter_coord" not in content:
             jitter_filter_code = (
                 "\n/* Micro-jitter deadzone filter when charging (fixes touch jitter on fast chargers) */\n"
                 "static inline int charging_filter_coord(int current_val, int last_val, int is_charging) {\n"
@@ -797,13 +797,13 @@ def patch_touchscreen_charger_jitter() -> None:
                 "    return current_val;\n"
                 "}\n\n"
             )
-            pos = content.find("input_report_abs")
-            if pos != -1:
-                line_start = content.rfind("\n", 0, pos)
-                if line_start != -1:
-                    content = content[:line_start] + jitter_filter_code + content[line_start:]
+            last_inc = content.rfind("#include")
+            if last_inc != -1:
+                end_line = content.find("\n", last_inc)
+                if end_line != -1:
+                    content = content[:end_line + 1] + jitter_filter_code + content[end_line + 1:]
                     modified = True
-                    print(f"   - Patched {ts_file} (added charging micro-jitter filter helper)")
+                    print(f"   - Patched {ts_file} (added top-level charging micro-jitter filter helper)")
 
         if modified:
             ts_file.write_text(content, encoding="utf-8")

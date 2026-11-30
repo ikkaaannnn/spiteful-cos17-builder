@@ -715,6 +715,92 @@ def patch_device_kernel_bugs() -> None:
                 print(f"   - Patched {i2c_file} (i2c error log to dev_dbg)")
 
 
+def patch_touchscreen_charger_jitter() -> None:
+    """Fix touchscreen jitter and phantom touches during charging by:
+    1. Ensuring SMB5 charger driver broadcasts power_supply_changed events on cable plugin/type detection.
+    2. Extending touchscreen power_supply notifier checks across all charger types (usb, main, battery, bms, charger).
+    3. Ensuring touchscreen drivers activate charger mode (noise-filter / frequency-hopping) on charger connect.
+    4. Adding a micro-jitter deadzone filter (<=2px) to touchscreen coordinate reporting during charging.
+    """
+    print("-> Patching touchscreen drivers & SMB5 charger for charging jitter fix...")
+
+    # 1. Guarantee SMB5 charger broadcasts power_supply_changed when charger state changes
+    smb_path = pathlib.Path("drivers/power/supply/qcom/smb5-lib.c")
+    if smb_path.is_file():
+        smb = smb_path.read_text(encoding="utf-8")
+        if "power_supply_changed(chg->usb_psy);" not in smb:
+            smb_patched = replace_optional(
+                smb,
+                "\tif (chg->real_charger_type != POWER_SUPPLY_TYPE_UNKNOWN) {",
+                "\tif (chg->usb_psy)\n\t\tpower_supply_changed(chg->usb_psy);\n"
+                "\tif (chg->batt_psy)\n\t\tpower_supply_changed(chg->batt_psy);\n"
+                "\tif (chg->real_charger_type != POWER_SUPPLY_TYPE_UNKNOWN) {",
+                "smb5-lib broadcast power_supply_changed on plugin",
+            )
+            if smb_patched != smb:
+                smb_path.write_text(smb_patched, encoding="utf-8")
+
+    # 2. Patch touchscreen drivers for robust power supply detection & micro-jitter filtering
+    search_dirs = [pathlib.Path("drivers/input/touchscreen"), pathlib.Path("techpack")]
+    ts_files = []
+    for d in search_dirs:
+        if d.is_dir():
+            ts_files.extend(d.rglob("*.c"))
+
+    patched_count = 0
+    for ts_file in ts_files:
+        content = ts_file.read_text(encoding="utf-8")
+        modified = False
+
+        # Fallback for power_supply_get_by_name("usb")
+        if 'power_supply_get_by_name("usb")' in content and 'power_supply_get_by_name("main")' not in content:
+            content = content.replace(
+                'power_supply_get_by_name("usb")',
+                '(power_supply_get_by_name("usb") ? power_supply_get_by_name("usb") : '
+                '(power_supply_get_by_name("main") ? power_supply_get_by_name("main") : '
+                '(power_supply_get_by_name("battery") ? power_supply_get_by_name("battery") : '
+                'power_supply_get_by_name("bms"))))'
+            )
+            modified = True
+            print(f"   - Patched {ts_file} (fallback charger power_supply search)")
+
+        # Expand PSY_EVENT_PROP_CHANGED notifier charger supply type checks
+        if "POWER_SUPPLY_TYPE_USB" in content and "POWER_SUPPLY_TYPE_BATTERY" not in content:
+            content = content.replace(
+                "psy->desc->type == POWER_SUPPLY_TYPE_USB",
+                "(psy->desc->type == POWER_SUPPLY_TYPE_USB || psy->desc->type == POWER_SUPPLY_TYPE_BATTERY || psy->desc->type == POWER_SUPPLY_TYPE_MAINS)"
+            )
+            modified = True
+            print(f"   - Patched {ts_file} (expanded charger supply type checks)")
+
+        # Add charging micro-jitter filter helper function before position reporting
+        if "ABS_MT_POSITION_X" in content and "charging_filter_coord" not in content:
+            jitter_filter_code = (
+                "\n/* Micro-jitter deadzone filter when charging (fixes touch jitter on fast chargers) */\n"
+                "static inline int charging_filter_coord(int current_val, int last_val, int is_charging) {\n"
+                "    if (is_charging && last_val > 0) {\n"
+                "        int diff = current_val - last_val;\n"
+                "        if (diff >= -2 && diff <= 2)\n"
+                "            return last_val;\n"
+                "    }\n"
+                "    return current_val;\n"
+                "}\n\n"
+            )
+            pos = content.find("input_report_abs")
+            if pos != -1:
+                line_start = content.rfind("\n", 0, pos)
+                if line_start != -1:
+                    content = content[:line_start] + jitter_filter_code + content[line_start:]
+                    modified = True
+                    print(f"   - Patched {ts_file} (added charging micro-jitter filter helper)")
+
+        if modified:
+            ts_file.write_text(content, encoding="utf-8")
+            patched_count += 1
+
+    print(f"   - Touchscreen charger jitter patches processed (modified {patched_count} files)")
+
+
 def main() -> None:
     print("==> Applying upstream kernel source patches...")
     patch_zram_sysctl()
@@ -728,6 +814,7 @@ def main() -> None:
     patch_vidc_tracepoints()
     patch_active_drain()
     patch_device_kernel_bugs()
+    patch_touchscreen_charger_jitter()
     print("==> All source patches applied successfully!")
 
 

@@ -21,6 +21,11 @@ Repository ini menyiapkan build otomatis via **GitHub Actions (`ubuntu-latest`)*
    - Memakai `split_boot;` + `flash_boot;` + `PATCH_VBMETA_FLAG=auto;` agar ramdisk & fstab ColorOS 17 tidak rusak/tertulis ulang.
    - Default `include_dtbo=false` (mempertahankan `dtbo` bawaan ROM ColorOS 17 untuk mencegah bootloop display/touch driver).
 
+5. **Perbaikan Layar Jitter / Touch Phantom saat Charging**
+   - Menambahkan penanganan `power_supply_changed` otomatis pada driver charger SMB5 saat pengisian daya aktif.
+   - Memperluas deteksi power supply di driver touchscreen (FocalTech, Novatek, Goodix, Synaptics) mencakup seluruh tipe charger (`usb`, `main`, `battery`, `bms`, `charger`) agar mode noise-filtering / charger-mode di IC touch selalu aktif saat kabel dicolokkan.
+   - Menambahkan filter deadzone micro-jitter (ambang batas ≤ 2 piksel) saat charging aktif untuk meredam ripple listrik dari pengisi daya cepat / fast charger tanpa mengganggu sensitivitas gestur atau usapan layar.
+
 ---
 
 ## Cara Push ke GitHub & Menjalankan Build

@@ -683,7 +683,10 @@ def patch_device_kernel_bugs() -> None:
 
     # 2. Silence high-frequency NQ-NCI NFC I2C error log spam
     for nq_file in pathlib.Path("drivers").rglob("nq-nci.c"):
-        nq = nq_file.read_text(encoding="utf-8")
+        try:
+            nq = nq_file.read_text(encoding="utf-8", errors="ignore")
+        except Exception:
+            continue
         nq_patched = re.sub(
             r'dev_err\s*\(\s*&client->dev\s*,\s*("[^"]*failed to write[^"]*")',
             r'dev_dbg(&client->dev, \1',
@@ -695,7 +698,10 @@ def patch_device_kernel_bugs() -> None:
 
     # 3. Silence I2C GENI bus error log spam
     for i2c_file in pathlib.Path("drivers/i2c").rglob("*.c"):
-        i2c_text = i2c_file.read_text(encoding="utf-8")
+        try:
+            i2c_text = i2c_file.read_text(encoding="utf-8", errors="ignore")
+        except Exception:
+            continue
         if "i2c error :" in i2c_text:
             i2c_patched = re.sub(
                 r'(dev_err|GENI_SE_ERR|dev_info)\s*\(([^,]+,\s*"[^"]*i2c error :[^"]*")',
@@ -749,7 +755,12 @@ def patch_touchscreen_charger_jitter() -> None:
 
     patched_count = 0
     for ts_file in ts_files:
-        content = ts_file.read_text(encoding="utf-8")
+        try:
+            content = ts_file.read_text(encoding="utf-8", errors="ignore")
+        except Exception as e:
+            print(f"   - Warning: skipping {ts_file} read error: {e}")
+            continue
+
         modified = False
 
         # Fallback for power_supply_get_by_name("usb")

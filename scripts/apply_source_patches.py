@@ -226,7 +226,13 @@ def patch_smb5_charging() -> None:
             "\n\nstatic int oplus_mmi_charging_enable = 1;\n"
             "static int oplus_stop_charging_enable;\n"
             "static int oplus_cool_down;\n"
-            "static int oplus_bcc_current;\n\n"
+            "static int oplus_bcc_current;\n"
+            "extern int oplus_bypass_chg_enable;\n"
+            "extern int oplus_bypass_threshold;\n"
+            "extern int oplus_bypass_active;\n"
+            "int oplus_bypass_chg_enable;\n"
+            "int oplus_bypass_threshold = 80;\n"
+            "int oplus_bypass_active;\n\n"
             "static void cos17_notify_batt_psy(void)\n"
             "{\n"
             '\tstruct power_supply *batt_psy = power_supply_get_by_name("battery");\n\n'
@@ -329,11 +335,56 @@ def patch_smb5_charging() -> None:
             "\treturn count;\n"
             "}\n"
             "static DEVICE_ATTR(bcc_current, 0664, bcc_current_show, bcc_current_store);\n\n"
+            "static ssize_t bypass_chg_enable_show(struct device *dev,\n"
+            "\t\tstruct device_attribute *attr, char *buf)\n"
+            "{\n"
+            '\treturn scnprintf(buf, PAGE_SIZE, "%d\\n", oplus_bypass_chg_enable);\n'
+            "}\n\n"
+            "static ssize_t bypass_chg_enable_store(struct device *dev,\n"
+            "\t\tstruct device_attribute *attr, const char *buf, size_t count)\n"
+            "{\n"
+            "\tint val;\n\n"
+            "\tif (kstrtoint(buf, 10, &val) == 0 && (val >= 0 && val <= 2)) {\n"
+            "\t\toplus_bypass_chg_enable = val;\n"
+            "\t\tif (val == 0)\n"
+            "\t\t\toplus_bypass_active = 0;\n"
+            "\t\tcos17_notify_batt_psy();\n"
+            "\t}\n"
+            "\treturn count;\n"
+            "}\n"
+            "static DEVICE_ATTR(bypass_chg_enable, 0664,\n"
+            "\t\tbypass_chg_enable_show, bypass_chg_enable_store);\n\n"
+            "static ssize_t bypass_threshold_show(struct device *dev,\n"
+            "\t\tstruct device_attribute *attr, char *buf)\n"
+            "{\n"
+            '\treturn scnprintf(buf, PAGE_SIZE, "%d\\n", oplus_bypass_threshold);\n'
+            "}\n\n"
+            "static ssize_t bypass_threshold_store(struct device *dev,\n"
+            "\t\tstruct device_attribute *attr, const char *buf, size_t count)\n"
+            "{\n"
+            "\tint val;\n\n"
+            "\tif (kstrtoint(buf, 10, &val) == 0 && val >= 20 && val <= 100) {\n"
+            "\t\toplus_bypass_threshold = val;\n"
+            "\t\tcos17_notify_batt_psy();\n"
+            "\t}\n"
+            "\treturn count;\n"
+            "}\n"
+            "static DEVICE_ATTR(bypass_threshold, 0664,\n"
+            "\t\tbypass_threshold_show, bypass_threshold_store);\n\n"
+            "static ssize_t bypass_status_show(struct device *dev,\n"
+            "\t\tstruct device_attribute *attr, char *buf)\n"
+            "{\n"
+            '\treturn scnprintf(buf, PAGE_SIZE, "%d\\n", oplus_bypass_active);\n'
+            "}\n"
+            "static DEVICE_ATTR(bypass_status, 0444, bypass_status_show, NULL);\n\n"
             "static struct attribute *oplus_batt_attrs[] = {\n"
             "\t&dev_attr_mmi_charging_enable.attr,\n"
             "\t&dev_attr_stop_charging_enable.attr,\n"
             "\t&dev_attr_cool_down.attr,\n"
             "\t&dev_attr_bcc_current.attr,\n"
+            "\t&dev_attr_bypass_chg_enable.attr,\n"
+            "\t&dev_attr_bypass_threshold.attr,\n"
+            "\t&dev_attr_bypass_status.attr,\n"
             "\tNULL,\n"
             "};\n\n"
             "static const struct attribute_group oplus_batt_group = {\n"
@@ -596,6 +647,14 @@ def patch_thermal_sched_cooling() -> None:
     )
     su = replace_once(
         su,
+        "\tif (mult_frac(100, freq - h_freq, l_freq - h_freq) < 20)\n"
+        "\t\treturn h_freq;",
+        "\tif (mult_frac(100, freq - h_freq, l_freq - h_freq) < 45)\n"
+        "\t\treturn h_freq;",
+        "schedutil closest-OPP rounding <45% hysteresis",
+    )
+    su = replace_once(
+        su,
         "\ttunables->rate_limit_us = 2000;",
         "\ttunables->rate_limit_us = 4000;",
         "schedutil rate_limit_us 4000",
@@ -607,8 +666,8 @@ def patch_thermal_sched_cooling() -> None:
         "\t\t\tmin_t(unsigned int, sg_cpu->iowait_boost << 1, SCHED_CAPACITY_SCALE);",
         "\tif (sg_cpu->iowait_boost) {\n"
         "\t\tsg_cpu->iowait_boost =\n"
-        "\t\t\tmin_t(unsigned int, sg_cpu->iowait_boost << 1, SCHED_CAPACITY_SCALE >> 1);",
-        "schedutil cap iowait_boost ceiling to 50%",
+        "\t\t\tmin_t(unsigned int, sg_cpu->iowait_boost << 1, (SCHED_CAPACITY_SCALE * 3) >> 3);",
+        "schedutil cap iowait_boost ceiling to 37.5%",
     )
     su_path.write_text(su, encoding="utf-8")
 
@@ -878,6 +937,24 @@ def patch_active_drain() -> None:
         "cass prefer lower capacity on tie",
     )
     cass_path.write_text(cass, encoding="utf-8")
+
+    # Extend Boeffla wakelock blocker default list with safe Qualcomm Wi-Fi RX/control
+    # idle wakelocks to lower screen-off standby drain.
+    wl_path = pathlib.Path("drivers/base/power/boeffla_wl_blocker.h")
+    if wl_path.is_file():
+        print("-> Patching drivers/base/power/boeffla_wl_blocker.h...")
+        wl = wl_path.read_text(encoding="utf-8")
+        wl = replace_once(
+            wl,
+            '\t\t\t\t\t\t\t\t\t"elliptic_wake_source;bq2597x-standalone;" \\\n'
+            '\t\t\t\t\t\t\t\t\t"CHG_PLCY_MAIN_WL"',
+            '\t\t\t\t\t\t\t\t\t"elliptic_wake_source;bq2597x-standalone;" \\\n'
+            '\t\t\t\t\t\t\t\t\t"CHG_PLCY_MAIN_WL;" \\\n'
+            '\t\t\t\t\t\t\t\t\t"qcom_rx_wakelock;wlan_rx_wake;" \\\n'
+            '\t\t\t\t\t\t\t\t\t"wlan_ctrl_wake;wlan_txfl_wake"',
+            "boeffla_wl_blocker add Wi-Fi RX/ctrl idle wakelocks",
+        )
+        wl_path.write_text(wl, encoding="utf-8")
 
 
 def patch_device_kernel_bugs() -> None:
@@ -1474,16 +1551,20 @@ def patch_step_chg_jeita() -> None:
     print("-> Patching drivers/power/supply/qcom/step-chg-jeita.c...")
     step = step_path.read_text(encoding="utf-8")
 
-    # 1. Define OVERCHARGE_VOTER and configurable charge_limit module param (default 100%)
+    # 1. Define OVERCHARGE_VOTER, BYPASS_CHG_VOTER, and configurable charge_limit module param
     step = replace_once(
         step,
         '#define BATT_PROFILE_VOTER\t"BATT_PROFILE_VOTER"\n\n#define is_between',
         '#define BATT_PROFILE_VOTER\t"BATT_PROFILE_VOTER"\n'
-        '#define OVERCHARGE_VOTER\t"OVERCHARGE_VOTER"\n\n'
+        '#define OVERCHARGE_VOTER\t"OVERCHARGE_VOTER"\n'
+        '#define BYPASS_CHG_VOTER\t"BYPASS_CHG_VOTER"\n\n'
+        "extern int oplus_bypass_chg_enable;\n"
+        "extern int oplus_bypass_threshold;\n"
+        "extern int oplus_bypass_active;\n\n"
         "static int charge_limit = 100;\n"
         "module_param(charge_limit, int, 0644);\n"
         "static bool overcharge_cut;\n\n#define is_between",
-        "step-chg-jeita OVERCHARGE_VOTER and charge_limit param",
+        "step-chg-jeita OVERCHARGE_VOTER, BYPASS_CHG_VOTER, and charge_limit param",
     )
 
     # 2. Progressive cool-charging FCC cap in handle_jeita() (full 33W up to 41.0C)
@@ -1525,7 +1606,7 @@ def patch_step_chg_jeita() -> None:
         "step-chg-jeita warm float-voltage derating and 4.45V cap",
     )
 
-    # 4. Overcharge cutoff helper with 5% hysteresis right before status_change_work()
+    # 4. Overcharge & threshold bypass charging helper right before status_change_work()
     step = replace_once(
         step,
         "\treturn rc;\n"
@@ -1539,12 +1620,17 @@ def patch_step_chg_jeita() -> None:
         "\tstruct votable *cp_disable_votable = find_votable(\"CP_DISABLE\");\n"
         "\tunion power_supply_propval prop = {0, };\n"
         "\tint soc, vbat_uv = 0, limit = charge_limit;\n"
+        "\tbool usb_present;\n"
         "\n"
-        "\tif (!is_usb_available(chip) ||\n"
-        "\t    power_supply_get_property(chip->usb_psy,\n"
-        "\t\t    POWER_SUPPLY_PROP_PRESENT, &prop) < 0 ||\n"
-        "\t    !prop.intval || limit < 50 || limit > 100) {\n"
+        "\tusb_present = is_usb_available(chip) &&\n"
+        "\t\t      power_supply_get_property(chip->usb_psy,\n"
+        "\t\t\t      POWER_SUPPLY_PROP_PRESENT, &prop) == 0 &&\n"
+        "\t\t      prop.intval;\n"
+        "\tif (!usb_present) {\n"
         "\t\tovercharge_cut = false;\n"
+        "\t\toplus_bypass_active = 0;\n"
+        "\t\tif (oplus_bypass_chg_enable == 1)\n"
+        "\t\t\toplus_bypass_chg_enable = 0;\n"
         "\t\tgoto apply_vote;\n"
         "\t}\n"
         "\n"
@@ -1558,16 +1644,39 @@ def patch_step_chg_jeita() -> None:
         "\t\t    POWER_SUPPLY_PROP_VOLTAGE_NOW, &prop) == 0)\n"
         "\t\tvbat_uv = prop.intval;\n"
         "\n"
-        "\tif (soc >= limit || vbat_uv >= 4460000)\n"
-        "\t\tovercharge_cut = true;\n"
-        "\telse if (overcharge_cut && soc <= (limit - 5) && vbat_uv < 4400000)\n"
+        "\tif (limit < 50 || limit > 100) {\n"
         "\t\tovercharge_cut = false;\n"
+        "\t} else {\n"
+        "\t\tif (soc >= limit || vbat_uv >= 4460000)\n"
+        "\t\t\tovercharge_cut = true;\n"
+        "\t\telse if (overcharge_cut && soc <= (limit - 5) && vbat_uv < 4400000)\n"
+        "\t\t\tovercharge_cut = false;\n"
+        "\t}\n"
+        "\n"
+        "\tif (oplus_bypass_chg_enable > 0) {\n"
+        "\t\tint thr = oplus_bypass_threshold;\n"
+        "\n"
+        "\t\tif (thr < 20)\n"
+        "\t\t\tthr = 20;\n"
+        "\t\telse if (thr > 100)\n"
+        "\t\t\tthr = 100;\n"
+        "\t\tif (soc >= thr)\n"
+        "\t\t\toplus_bypass_active = 1;\n"
+        "\t\telse if (oplus_bypass_active && soc <= (thr - 2))\n"
+        "\t\t\toplus_bypass_active = 0;\n"
+        "\t} else {\n"
+        "\t\toplus_bypass_active = 0;\n"
+        "\t}\n"
         "\n"
         "apply_vote:\n"
-        "\tif (chg_disable_votable)\n"
+        "\tif (chg_disable_votable) {\n"
         "\t\tvote(chg_disable_votable, OVERCHARGE_VOTER, overcharge_cut, 0);\n"
-        "\tif (cp_disable_votable)\n"
+        "\t\tvote(chg_disable_votable, BYPASS_CHG_VOTER, !!oplus_bypass_active, 0);\n"
+        "\t}\n"
+        "\tif (cp_disable_votable) {\n"
         "\t\tvote(cp_disable_votable, OVERCHARGE_VOTER, overcharge_cut, 0);\n"
+        "\t\tvote(cp_disable_votable, BYPASS_CHG_VOTER, !!oplus_bypass_active, 0);\n"
+        "\t}\n"
         "}\n\n"
         "static void status_change_work(struct work_struct *work)",
         "step-chg-jeita handle_overcharge_protect helper",

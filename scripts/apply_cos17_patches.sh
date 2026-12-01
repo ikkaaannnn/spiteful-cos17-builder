@@ -34,20 +34,28 @@ scripts/config --file "${CFG}" \
   --disable LOCALVERSION_AUTO \
   --set-str LOCALVERSION "${LOCALVERSION_TAG}" \
   --disable HZ_PERIODIC \
+  --disable HZ_300 \
+  --enable HZ_250 \
   --enable NO_HZ_IDLE \
   --disable CPU_IDLE_GOV_LADDER \
+  --enable CPU_IDLE_GOV_MENU \
   --enable RCU_EXPERT \
   --enable RCU_NOCB_CPU \
+  --enable RCU_NOCB_CPU_DEFAULT_ALL \
   --enable RCU_FAST_NO_HZ \
+  --enable RCU_LAZY \
+  --disable RCU_BOOST \
   --set-str CPUSET_FG "0-5" \
   --set-str CPUSET_FOREGROUND_WINDOW "0-5" \
   --set-str CPUSET_BG "2-3" \
   --set-str CPUSET_SYSTEM_BG "2-3" \
   --enable DEVFREQ_BOOST \
-  --set-val DEVFREQ_INPUT_BOOST_DURATION_MS 32 \
-  --set-val DEVFREQ_WAKE_BOOST_DURATION_MS 250 \
-  --set-val DEVFREQ_CPU_LLCC_DDR_BW_BOOST_FREQ 1720 \
+  --set-val DEVFREQ_INPUT_BOOST_DURATION_MS 24 \
+  --set-val DEVFREQ_WAKE_BOOST_DURATION_MS 200 \
+  --set-val DEVFREQ_CPU_LLCC_DDR_BW_BOOST_FREQ 1355 \
   --enable NET_SCH_FQ \
+  --disable MMC_PERF_PROFILING \
+  --disable MMC_TEST \
   --disable SCHED_AUTOGROUP \
   --enable MQ_IOSCHED_DEADLINE \
   --enable MQ_IOSCHED_KYBER \
@@ -178,22 +186,29 @@ fi
 assert_disabled "CONFIG_LOCALVERSION_SHA"
 assert_disabled "CONFIG_LOCALVERSION_AUTO"
 
-# Power saving & overheat fixes (tickless C2 idle, RCU NOCB, foreground cpuset)
+# Power saving & battery-drain fixes (tickless C2 menu idle, RCU NOCB+lazy, HZ_250, cpuset, balanced devfreq)
 assert_cfg "CONFIG_NO_HZ_IDLE=y"
 assert_cfg "CONFIG_NO_HZ_COMMON=y"
 assert_disabled "CONFIG_HZ_PERIODIC"
+assert_disabled "CONFIG_HZ_300"
+assert_cfg "CONFIG_HZ_250=y"
 assert_disabled "CONFIG_CPU_IDLE_GOV_LADDER"
+assert_cfg "CONFIG_CPU_IDLE_GOV_MENU=y"
 assert_cfg "CONFIG_RCU_NOCB_CPU=y"
+assert_cfg "CONFIG_RCU_NOCB_CPU_DEFAULT_ALL=y"
 assert_cfg "CONFIG_RCU_FAST_NO_HZ=y"
+assert_cfg "CONFIG_RCU_LAZY=y"
+assert_disabled "CONFIG_RCU_BOOST"
 assert_cfg 'CONFIG_CPUSET_FG="0-5"'
 assert_cfg 'CONFIG_CPUSET_FOREGROUND_WINDOW="0-5"'
 assert_cfg 'CONFIG_CPUSET_BG="2-3"'
 assert_cfg 'CONFIG_CPUSET_SYSTEM_BG="2-3"'
 assert_cfg "CONFIG_DEVFREQ_BOOST=y"
-assert_cfg "CONFIG_DEVFREQ_INPUT_BOOST_DURATION_MS=32"
-assert_cfg "CONFIG_DEVFREQ_WAKE_BOOST_DURATION_MS=250"
-assert_cfg "CONFIG_DEVFREQ_CPU_LLCC_DDR_BW_BOOST_FREQ=1720"
+assert_cfg "CONFIG_DEVFREQ_INPUT_BOOST_DURATION_MS=24"
+assert_cfg "CONFIG_DEVFREQ_WAKE_BOOST_DURATION_MS=200"
+assert_cfg "CONFIG_DEVFREQ_CPU_LLCC_DDR_BW_BOOST_FREQ=1355"
 assert_cfg "CONFIG_NET_SCH_FQ=y"
+assert_disabled "CONFIG_MMC_PERF_PROFILING"
 assert_disabled "CONFIG_SCHED_AUTOGROUP"
 assert_cfg "CONFIG_MQ_IOSCHED_DEADLINE=y"
 assert_cfg "CONFIG_MQ_IOSCHED_KYBER=y"

@@ -1027,10 +1027,14 @@ def patch_touchscreen_charger_jitter() -> None:
          only update charger_status on success; guard against PM-suspended I2C.
        - Force-resync charger mode in goodix_ts_resume() so plugging/unplugging
          while screen is off or IC reset on wake never loses charger mode.
+       - Re-apply goodix_charger_in() after goodix_send_config() and queue a
+         charger-mode resync at the end of goodix_ts_stage2_init() so post-boot
+         config loading never wipes out charger noise-filtering (0x4160).
        - Reject vertical-strip ghost-touch storms (>=3 simultaneous contacts
          within <=120px X band spanning >=200px Y) in goodix_ts_report_finger().
-       - Apply a <=6px stationary micro-jitter deadzone filter to active fingers
-         only while charger_status == 1.
+       - Apply a <=6px stationary micro-jitter deadzone and reject impossible
+         single-frame coordinate teleports (>350px X / >450px Y) while charging
+         or during the first 45s post-boot baseline settle window.
     2. FocalTech FT3658U:
        - Retry FTS_REG_CHARGER_MODE_EN (0x8B) writes up to 3x on I2C contention.
        - Queue initial charger sync on probe (fixes booting while plugged in).
@@ -1061,6 +1065,22 @@ def patch_touchscreen_charger_jitter() -> None:
         gt_i2c = gt_i2c_path.read_text(encoding="utf-8", errors="ignore")
         gt_i2c = replace_once(
             gt_i2c,
+            "\t/*enable doze mode*/\n"
+            "\tgoodix_set_i2c_doze_mode(dev, true);\n\n"
+            "\tmutex_unlock(&dev->charger_mutex);\n"
+            "\treturn r;\n"
+            "}",
+            "\t/*enable doze mode*/\n"
+            "\tgoodix_set_i2c_doze_mode(dev, true);\n\n"
+            "\tmutex_unlock(&dev->charger_mutex);\n"
+            "\tif (!r && goodix_core_data && goodix_core_data->charger_status > 0)\n"
+            "\t\tgoodix_charger_in(goodix_core_data);\n"
+            "\treturn r;\n"
+            "}",
+            "gt9896 goodix_ts_i2c.c re-apply charger_in after send_config",
+        )
+        gt_i2c = replace_once(
+            gt_i2c,
             "\t/*init charger status*/\n"
             "\tif (goodix_core_data->charger_status)\n"
             "\t\tgoodix_charger_in(goodix_core_data);",
@@ -1073,7 +1093,20 @@ def patch_touchscreen_charger_jitter() -> None:
 
         gt_core = gt_core_path.read_text(encoding="utf-8", errors="ignore")
 
-        # 1a-pre. Vertical-strip ghost-touch storm rejection (>=3 contacts in <=120px X band spanning >=200px Y)
+        # 1a-pre. Vertical-strip ghost-touch storm rejection & 45s post-boot baseline settle tracking
+        gt_core = replace_once(
+            gt_core,
+            "\tstatic struct goodix_ts_pre_coords pre_coords[GOODIX_MAX_TOUCH];\n"
+            "\tint fod_up_area = -1;\n"
+            "\tint i;",
+            "\tstatic struct goodix_ts_pre_coords pre_coords[GOODIX_MAX_TOUCH];\n"
+            "\tstatic bool boot_settled;\n"
+            "\tstatic bool settle_init;\n"
+            "\tstatic unsigned long settle_deadline;\n"
+            "\tint fod_up_area = -1;\n"
+            "\tint i;",
+            "gt9896 goodix_ts_report_finger boot_settled declarations",
+        )
         gt_core = replace_once(
             gt_core,
             "\t\tfod_up_area = core_data->fod_area;\n"
@@ -1084,6 +1117,15 @@ def patch_touchscreen_charger_jitter() -> None:
             "\tfor (i = 0; i < GOODIX_MAX_TOUCH; i++) {",
             "\t\tfod_up_area = core_data->fod_area;\n"
             "\t\tcore_data->fod_area = 0;\n"
+            "\t}\n"
+            "\n"
+            "\tif (unlikely(!boot_settled)) {\n"
+            "\t\tif (!settle_init) {\n"
+            "\t\t\tsettle_deadline = jiffies + msecs_to_jiffies(45000);\n"
+            "\t\t\tsettle_init = true;\n"
+            "\t\t} else if (time_after(jiffies, settle_deadline)) {\n"
+            "\t\t\tboot_settled = true;\n"
+            "\t\t}\n"
             "\t}\n"
             "\n"
             "\t{\n"
@@ -1135,7 +1177,7 @@ def patch_touchscreen_charger_jitter() -> None:
             "gt9896 goodix_ts_report_finger vertical-strip ghost-touch rejection",
         )
 
-        # 1a. Active micro-jitter deadzone filter (<=6px) while charging
+        # 1a. Active micro-jitter deadzone (<=6px) & teleport spike filter while charging or settling
         gt_core = replace_once(
             gt_core,
             "\t\tinput_mt_slot(dev, i);\n"
@@ -1160,10 +1202,12 @@ def patch_touchscreen_charger_jitter() -> None:
             "\t\t{\n"
             "\t\t\tint rep_x = touch_data->coords[i].x;\n"
             "\t\t\tint rep_y = touch_data->coords[i].y;\n"
-            "\t\t\tif (core_data->charger_status > 0 && test_bit(i, &core_data->touch_id)) {\n"
+            "\t\t\tif ((core_data->charger_status > 0 || !boot_settled) &&\n"
+            "\t\t\t    test_bit(i, &core_data->touch_id)) {\n"
             "\t\t\t\tint dx = rep_x - (int)pre_coords[i].x;\n"
             "\t\t\t\tint dy = rep_y - (int)pre_coords[i].y;\n"
-            "\t\t\t\tif (dx >= -6 && dx <= 6 && dy >= -6 && dy <= 6) {\n"
+            "\t\t\t\tif ((dx >= -6 && dx <= 6 && dy >= -6 && dy <= 6) ||\n"
+            "\t\t\t\t    dx < -350 || dx > 350 || dy < -450 || dy > 450) {\n"
             "\t\t\t\t\trep_x = pre_coords[i].x;\n"
             "\t\t\t\t\trep_y = pre_coords[i].y;\n"
             "\t\t\t\t}\n"
@@ -1398,6 +1442,21 @@ def patch_touchscreen_charger_jitter() -> None:
             "\tqueue_work(core_data->power_supply_wq, &core_data->power_supply_work);\n"
             "\tts_info(\"register callback for charger mode successful\");",
             "gt9896 probe unconditional power_supply notifier and initial sync",
+        )
+
+        # 1e. Re-sync charger mode after goodix_ts_stage2_init() completes config load
+        gt_core = replace_once(
+            gt_core,
+            "\t/* esd protector */\n"
+            "\tgoodix_ts_esd_init(core_data);\n"
+            "\treturn 0;",
+            "\t/* esd protector */\n"
+            "\tgoodix_ts_esd_init(core_data);\n"
+            "\tcore_data->charger_status = -1;\n"
+            "\tif (core_data->power_supply_wq)\n"
+            "\t\tqueue_work(core_data->power_supply_wq, &core_data->power_supply_work);\n"
+            "\treturn 0;",
+            "gt9896 goodix_ts_stage2_init post-config charger sync",
         )
 
         gt_core_path.write_text(gt_core, encoding="utf-8")

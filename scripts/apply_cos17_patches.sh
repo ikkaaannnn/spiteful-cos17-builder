@@ -43,7 +43,11 @@ scripts/config --file "${CFG}" \
   --set-str CPUSET_FOREGROUND_WINDOW "0-5" \
   --set-str CPUSET_BG "2-3" \
   --set-str CPUSET_SYSTEM_BG "2-3" \
-  --disable DEVFREQ_BOOST \
+  --enable DEVFREQ_BOOST \
+  --set-val DEVFREQ_INPUT_BOOST_DURATION_MS 32 \
+  --set-val DEVFREQ_WAKE_BOOST_DURATION_MS 250 \
+  --set-val DEVFREQ_CPU_LLCC_DDR_BW_BOOST_FREQ 1720 \
+  --enable NET_SCH_FQ \
   --disable SCHED_AUTOGROUP \
   --enable MQ_IOSCHED_DEADLINE \
   --enable MQ_IOSCHED_KYBER \
@@ -185,7 +189,11 @@ assert_cfg 'CONFIG_CPUSET_FG="0-5"'
 assert_cfg 'CONFIG_CPUSET_FOREGROUND_WINDOW="0-5"'
 assert_cfg 'CONFIG_CPUSET_BG="2-3"'
 assert_cfg 'CONFIG_CPUSET_SYSTEM_BG="2-3"'
-assert_disabled "CONFIG_DEVFREQ_BOOST"
+assert_cfg "CONFIG_DEVFREQ_BOOST=y"
+assert_cfg "CONFIG_DEVFREQ_INPUT_BOOST_DURATION_MS=32"
+assert_cfg "CONFIG_DEVFREQ_WAKE_BOOST_DURATION_MS=250"
+assert_cfg "CONFIG_DEVFREQ_CPU_LLCC_DDR_BW_BOOST_FREQ=1720"
+assert_cfg "CONFIG_NET_SCH_FQ=y"
 assert_disabled "CONFIG_SCHED_AUTOGROUP"
 assert_cfg "CONFIG_MQ_IOSCHED_DEADLINE=y"
 assert_cfg "CONFIG_MQ_IOSCHED_KYBER=y"

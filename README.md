@@ -26,13 +26,20 @@ Repository ini menyiapkan build otomatis via **GitHub Actions (`ubuntu-latest`)*
    - **FocalTech FT3658U (`k6_focaltech_3658u`)**: Menambahkan retry tulis register `FTS_REG_CHARGER_MODE_EN` (`0x8B`), sinkronisasi awal saat probe, dan reset state `charger_mode` sebelum `queue_work` di `fts_ts_resume` agar register `0x8B` selalu ditulis ulang setelah hardware reset.
    - **Filter Deadzone & Penolakan Ghost-Touch Kolom Vertikal (`gt9896` & `k6_focaltech_3658u`)**: Menambahkan filter deadzone micro-jitter aktif (`≤ 6 px` di `gt9896`, `≤ 3 px` di `k6_focaltech_3658u`) saat charging, serta menolak/melepas klaster ghost-touch vertikal (`≥ 3` kontak simultan dalam pita X `≤ 120 px` dengan rentang Y `≥ 200 px`) pada `goodix_ts_report_finger()`.
 
-6. **Kontrol Suhu & Anti-Overheat (`schedutil`, GPU, Thermal DTS, Devfreq, SMB5)**
-   - **Scheduler & Devfreq**: Membuang margin ganda `1.25x` di `map_util_freq`, menaikkan `schedutil` `rate_limit_us` ke `8000` µs, membatasi plafon `iowait_boost` maksimal `50%`, menonaktifkan `CONFIG_DEVFREQ_BOOST` (menghindari lonjakan DDR/LLCC saat sentuhan), serta membatasi cpuset background (`CPUSET_BG` / `CPUSET_SYSTEM_BG`) ke core hemat daya `2-3`.
-   - **GPU & Thermal Trip Points**: Mempercepat `qcom,idle-timeout` Adreno 618 dari `64` ms menjadi `32` ms, menurunkan trip suhu CPU ke `68°C`, GPU ke `70°C`, skin (`gold`/`skin_gpu`/`silver`) ke `37°C`/`38°C`/`39°C`, serta `batt_trip0..2` ke `38°C`/`40°C`/`42°C`.
+6. **Profil Daily Use & Balanced Gaming + Anti-Overheat (`schedutil`, GPU, Thermal DTS, Devfreq, Network, Charging)**
+   - **Scheduler, Devfreq & Network**: Membuang margin ganda `1.25x` di `map_util_freq`, menyetel `schedutil` `rate_limit_us` ke `4000` µs (selaras frame pacing 120Hz), membatasi plafon `iowait_boost` maksimal `50%`, menyetel `DEVFREQ_BOOST` seimbang (`32 ms` input / `250 ms` wake / `1720` MB/s DDR-LLCC), mengaktifkan `CONFIG_NET_SCH_FQ` untuk mendampingi `BBRPlus`, serta membatasi cpuset background (`CPUSET_BG` / `CPUSET_SYSTEM_BG`) ke core hemat daya `2-3` (menjaga core `6-7` tetap lega untuk foreground/game).
+   - **GPU & Thermal Trip Points**: Menyetel `qcom,idle-timeout` Adreno 618 ke `48` ms, trip suhu CPU dan GPU ke `78°C`, skin (`gold`/`skin_gpu`/`silver`) ke `41°C`/`42°C`/`43°C`, serta `batt_trip0..2` ke `40°C`/`42°C`/`44°C` agar performa gaming tetap stabil tanpa overheat.
    - **Thermal Clamp & Kontrol Suhu Charging (`smb5-lib.c`, `step-chg-jeita.c`, `pd_policy_manager`)**:
      - Memperketat batas level termal berbasis suhu baterai di `smb5-lib.c` agar pengisian daya mulai di-clamp lebih awal di bawah `38.5°C`.
      - Menurunkan ambang batas panas charge pump 33W (`JEITA_WARM_THR` / `JEITA_BYPASS_WARM_THR`) dari `48.0°C` menjadi `39.0°C` (aktif kembali di `37.0°C`) dan mempertahankan batas handoff `capacity > 90%` di `pd_policy_manager`.
      - Menambahkan pembatasan arus pengisian bertahap di tingkat kernel pada `step-chg-jeita.c` (`>= 35.5°C` maks `4.0 A`, `>= 37.0°C` maks `3.0 A`, `>= 38.5°C` maks `2.2 A`, `>= 40.0°C` maks `1.5 A`) tanpa bergantung pada daemon thermal userspace.
+   - **Proteksi Overcharge (`step-chg-jeita.c`, `OVERCHARGE_VOTER`)**:
+     - Memutus pengisian daya otomatis (`CHG_DISABLE` + `CP_DISABLE`) saat mencapai `100%` atau tegangan `>= 4.46 V` dengan hysteresis `5%` (baru mengisi kembali saat turun ke `95%` dan `< 4.40 V`), sambil menjaga suplai daya sistem lewat USB.
+     - Menurunkan float voltage ke `4.35 V` saat baterai hangat (`>= 38.5°C`) serta membatasi plafon float voltage di `4.45 V`.
+     - Mendukung batas kapasitas kustom (misalnya `80%`) lewat `/sys/module/step_chg_jeita/parameters/charge_limit` (rentang `50..100`, default `100`).
+   - **Dukungan Smart Charging, Custom Charging Limit & Bypass Charging ColorOS 17 (`smb5-lib.c`, `qpnp-smb5.c`)**:
+     - Menyediakan bridge sysfs `/sys/class/oplus_chg/battery/{mmi_charging_enable,stop_charging_enable,cool_down,bcc_current}` yang terhubung langsung ke votable `CHG_DISABLE`, `CP_DISABLE`, dan `FCC`.
+     - Menyinkronkan `POWER_SUPPLY_PROP_BQ_INPUT_SUSPEND` dengan `chg_disable_votable` dan memicu `power_supply_changed(batt_psy)` pada toggle `CHARGING_ENABLED`, sehingga charge pump 33W LN8000 maupun SMB5 ikut berhenti mengisi saat fitur Smart Charging, Custom Charging Limit, atau Bypass Charging ColorOS aktif (daya sistem tetap disuplai dari USB).
 
 ---
 

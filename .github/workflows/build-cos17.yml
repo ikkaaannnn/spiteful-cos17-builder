@@ -56,8 +56,8 @@ jobs:
       CREATE_RELEASE: ${{ inputs.create_release != '' && inputs.create_release || 'false' }}
       ZRAM_LZ4_DEFAULT: "true"
       LOCALVERSION_TAG: "-Seijaku-v1.0-Hyoga"
-      KBUILD_BUILD_USER: "cos17"
-      KBUILD_BUILD_HOST: "spiteful"
+      KBUILD_BUILD_USER: "sakana"
+      KBUILD_BUILD_HOST: "shinkai"
       ARCH: "arm64"
       SUBARCH: "arm64"
       CROSS_COMPILE: "aarch64-linux-gnu-"

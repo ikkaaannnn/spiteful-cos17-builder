@@ -93,7 +93,7 @@ def patch_bakasu_key_permission() -> None:
 
 
 def patch_smb5_charging() -> None:
-    """Fix ColorOS thermal throttling over-clamp and add USB force_fast_charge."""
+    """Fix ColorOS thermal over-clamp, add force_fast_charge, and bridge ColorOS 17 smart/limit/bypass charging."""
     smb_path = pathlib.Path("drivers/power/supply/qcom/smb5-lib.c")
     qpnp_path = pathlib.Path("drivers/power/supply/qcom/qpnp-smb5.c")
     for p in (smb_path, qpnp_path):
@@ -154,6 +154,26 @@ def patch_smb5_charging() -> None:
         "smb5-lib cool <38.5C batt_temp-gated thermal clamp",
     )
 
+    # 3b. Sync BQ_INPUT_SUSPEND with CHG_DISABLE so LN8000 33W charge pump stops on bypass/limit/smart-pause
+    smb = replace_once(
+        smb,
+        "int smblib_get_prop_battery_bq_input_suspend(struct smb_charger *chg,\n"
+        "\t\t\t\t\tunion power_supply_propval *val)\n"
+        "{\n"
+        "\tval->intval = chg->bq_input_suspend;\n"
+        "\treturn 0;\n"
+        "}",
+        "int smblib_get_prop_battery_bq_input_suspend(struct smb_charger *chg,\n"
+        "\t\t\t\t\tunion power_supply_propval *val)\n"
+        "{\n"
+        "\tval->intval = chg->bq_input_suspend ||\n"
+        "\t\t(chg->chg_disable_votable &&\n"
+        "\t\t get_effective_result(chg->chg_disable_votable));\n"
+        "\treturn 0;\n"
+        "}",
+        "smb5-lib sync bq_input_suspend with chg_disable_votable",
+    )
+
     # 4. /sys/kernel/fast_charge/force_fast_charge sysfs interface
     sysfs_marker = "late_initcall(cos17_fastchg_init);"
     if sysfs_marker in smb:
@@ -197,6 +217,154 @@ def patch_smb5_charging() -> None:
         smb = smb.rstrip() + sysfs_block
         print("   - smb5-lib /sys/kernel/fast_charge sysfs: patched")
 
+    # 5. /sys/class/oplus_chg/battery/* bridge for ColorOS 17 Smart Charging, Custom Limit & Bypass Charging
+    oplus_marker = "late_initcall(cos17_oplus_chg_init);"
+    if oplus_marker in smb:
+        print("   - smb5-lib /sys/class/oplus_chg/battery bridge: already patched; skipping")
+    else:
+        oplus_block = (
+            "\n\nstatic int oplus_mmi_charging_enable = 1;\n"
+            "static int oplus_stop_charging_enable;\n"
+            "static int oplus_cool_down;\n"
+            "static int oplus_bcc_current;\n\n"
+            "static void cos17_notify_batt_psy(void)\n"
+            "{\n"
+            '\tstruct power_supply *batt_psy = power_supply_get_by_name("battery");\n\n'
+            "\tif (batt_psy) {\n"
+            "\t\tpower_supply_changed(batt_psy);\n"
+            "\t\tpower_supply_put(batt_psy);\n"
+            "\t}\n"
+            "}\n\n"
+            "static void cos17_vote_chg_stop(const char *voter, bool stop)\n"
+            "{\n"
+            '\tstruct votable *chg_dis = find_votable("CHG_DISABLE");\n'
+            '\tstruct votable *cp_dis = find_votable("CP_DISABLE");\n\n'
+            "\tif (chg_dis)\n"
+            "\t\tvote(chg_dis, voter, stop, 0);\n"
+            "\tif (cp_dis)\n"
+            "\t\tvote(cp_dis, voter, stop, 0);\n"
+            "\tcos17_notify_batt_psy();\n"
+            "}\n\n"
+            "static ssize_t mmi_charging_enable_show(struct device *dev,\n"
+            "\t\tstruct device_attribute *attr, char *buf)\n"
+            "{\n"
+            '\treturn scnprintf(buf, PAGE_SIZE, "%d\\n", oplus_mmi_charging_enable);\n'
+            "}\n\n"
+            "static ssize_t mmi_charging_enable_store(struct device *dev,\n"
+            "\t\tstruct device_attribute *attr, const char *buf, size_t count)\n"
+            "{\n"
+            "\tint val;\n\n"
+            "\tif (kstrtoint(buf, 10, &val) == 0) {\n"
+            "\t\toplus_mmi_charging_enable = !!val;\n"
+            '\t\tcos17_vote_chg_stop("OPLUS_MMI_VOTER", !oplus_mmi_charging_enable);\n'
+            "\t}\n"
+            "\treturn count;\n"
+            "}\n"
+            "static DEVICE_ATTR(mmi_charging_enable, 0664,\n"
+            "\t\tmmi_charging_enable_show, mmi_charging_enable_store);\n\n"
+            "static ssize_t stop_charging_enable_show(struct device *dev,\n"
+            "\t\tstruct device_attribute *attr, char *buf)\n"
+            "{\n"
+            '\treturn scnprintf(buf, PAGE_SIZE, "%d\\n", oplus_stop_charging_enable);\n'
+            "}\n\n"
+            "static ssize_t stop_charging_enable_store(struct device *dev,\n"
+            "\t\tstruct device_attribute *attr, const char *buf, size_t count)\n"
+            "{\n"
+            "\tint val;\n\n"
+            "\tif (kstrtoint(buf, 10, &val) == 0) {\n"
+            "\t\toplus_stop_charging_enable = !!val;\n"
+            '\t\tcos17_vote_chg_stop("OPLUS_STOP_VOTER", !!oplus_stop_charging_enable);\n'
+            "\t}\n"
+            "\treturn count;\n"
+            "}\n"
+            "static DEVICE_ATTR(stop_charging_enable, 0664,\n"
+            "\t\tstop_charging_enable_show, stop_charging_enable_store);\n\n"
+            "static ssize_t cool_down_show(struct device *dev,\n"
+            "\t\tstruct device_attribute *attr, char *buf)\n"
+            "{\n"
+            '\treturn scnprintf(buf, PAGE_SIZE, "%d\\n", oplus_cool_down);\n'
+            "}\n\n"
+            "static ssize_t cool_down_store(struct device *dev,\n"
+            "\t\tstruct device_attribute *attr, const char *buf, size_t count)\n"
+            "{\n"
+            "\tint val;\n\n"
+            "\tif (kstrtoint(buf, 10, &val) == 0 && val >= 0) {\n"
+            '\t\tstruct votable *fcc = find_votable("FCC");\n\n'
+            "\t\toplus_cool_down = val;\n"
+            "\t\tif (fcc) {\n"
+            "\t\t\tif (val == 0) {\n"
+            '\t\t\t\tvote(fcc, "OPLUS_COOLDOWN_VOTER", false, 0);\n'
+            "\t\t\t} else {\n"
+            "\t\t\t\tint ua = val <= 2 ? 2500000 :\n"
+            "\t\t\t\t\t val <= 4 ? 2000000 :\n"
+            "\t\t\t\t\t val <= 6 ? 1500000 : 1000000;\n"
+            '\t\t\t\tvote(fcc, "OPLUS_COOLDOWN_VOTER", true, ua);\n'
+            "\t\t\t}\n"
+            "\t\t}\n"
+            "\t\tcos17_notify_batt_psy();\n"
+            "\t}\n"
+            "\treturn count;\n"
+            "}\n"
+            "static DEVICE_ATTR(cool_down, 0664, cool_down_show, cool_down_store);\n\n"
+            "static ssize_t bcc_current_show(struct device *dev,\n"
+            "\t\tstruct device_attribute *attr, char *buf)\n"
+            "{\n"
+            '\treturn scnprintf(buf, PAGE_SIZE, "%d\\n", oplus_bcc_current);\n'
+            "}\n\n"
+            "static ssize_t bcc_current_store(struct device *dev,\n"
+            "\t\tstruct device_attribute *attr, const char *buf, size_t count)\n"
+            "{\n"
+            "\tint val;\n\n"
+            "\tif (kstrtoint(buf, 10, &val) == 0 && val >= 0) {\n"
+            '\t\tstruct votable *fcc = find_votable("FCC");\n\n'
+            "\t\toplus_bcc_current = val;\n"
+            "\t\tif (fcc) {\n"
+            "\t\t\tif (val == 0) {\n"
+            '\t\t\t\tvote(fcc, "OPLUS_BCC_VOTER", false, 0);\n'
+            "\t\t\t} else {\n"
+            "\t\t\t\tint ua = (val < 500 ? 500 : val) * 1000;\n"
+            '\t\t\t\tvote(fcc, "OPLUS_BCC_VOTER", true, ua);\n'
+            "\t\t\t}\n"
+            "\t\t}\n"
+            "\t\tcos17_notify_batt_psy();\n"
+            "\t}\n"
+            "\treturn count;\n"
+            "}\n"
+            "static DEVICE_ATTR(bcc_current, 0664, bcc_current_show, bcc_current_store);\n\n"
+            "static struct attribute *oplus_batt_attrs[] = {\n"
+            "\t&dev_attr_mmi_charging_enable.attr,\n"
+            "\t&dev_attr_stop_charging_enable.attr,\n"
+            "\t&dev_attr_cool_down.attr,\n"
+            "\t&dev_attr_bcc_current.attr,\n"
+            "\tNULL,\n"
+            "};\n\n"
+            "static const struct attribute_group oplus_batt_group = {\n"
+            "\t.attrs = oplus_batt_attrs,\n"
+            "};\n\n"
+            "static const struct attribute_group *oplus_batt_groups[] = {\n"
+            "\t&oplus_batt_group,\n"
+            "\tNULL,\n"
+            "};\n\n"
+            "static int __init cos17_oplus_chg_init(void)\n"
+            "{\n"
+            "\tstruct class *oplus_chg_class;\n"
+            "\tstruct device *oplus_batt_dev;\n\n"
+            '\toplus_chg_class = class_create(THIS_MODULE, "oplus_chg");\n'
+            "\tif (IS_ERR(oplus_chg_class))\n"
+            "\t\treturn PTR_ERR(oplus_chg_class);\n\n"
+            "\toplus_batt_dev = device_create_with_groups(oplus_chg_class, NULL, 0,\n"
+            '\t\t\tNULL, oplus_batt_groups, "battery");\n'
+            "\tif (IS_ERR(oplus_batt_dev)) {\n"
+            "\t\tclass_destroy(oplus_chg_class);\n"
+            "\t\treturn PTR_ERR(oplus_batt_dev);\n"
+            "\t}\n"
+            "\treturn 0;\n"
+            "}\n"
+            "late_initcall(cos17_oplus_chg_init);\n"
+        )
+        smb = smb.rstrip() + oplus_block
+        print("   - smb5-lib /sys/class/oplus_chg/battery bridge: patched")
+
     smb_path.write_text(smb, encoding="utf-8")
 
     print("-> Patching drivers/power/supply/qcom/qpnp-smb5.c...")
@@ -206,6 +374,17 @@ def patch_smb5_charging() -> None:
         "disable_thermal, disable_thermal, bool, 0600",
         "disable_thermal, disable_thermal, bool, 0644",
         "qpnp-smb5 disable_thermal 0644",
+    )
+    qpnp = replace_once(
+        qpnp,
+        "\tcase POWER_SUPPLY_PROP_CHARGING_ENABLED:\n"
+        "\t\tvote(chg->chg_disable_votable, USER_VOTER, !!!val->intval, 0);\n"
+        "\t\tbreak;",
+        "\tcase POWER_SUPPLY_PROP_CHARGING_ENABLED:\n"
+        "\t\tvote(chg->chg_disable_votable, USER_VOTER, !!!val->intval, 0);\n"
+        "\t\tpower_supply_changed(chg->batt_psy);\n"
+        "\t\tbreak;",
+        "qpnp-smb5 notify batt_psy on charging_enabled change",
     )
     qpnp_path.write_text(qpnp, encoding="utf-8")
 
@@ -420,8 +599,8 @@ def patch_thermal_sched_cooling() -> None:
     su = replace_once(
         su,
         "\ttunables->rate_limit_us = 2000;",
-        "\ttunables->rate_limit_us = 8000;",
-        "schedutil rate_limit_us 8000",
+        "\ttunables->rate_limit_us = 4000;",
+        "schedutil rate_limit_us 4000",
     )
     su = replace_once(
         su,
@@ -454,8 +633,8 @@ def patch_thermal_sched_cooling() -> None:
     gpu_dts = replace_once(
         gpu_dts,
         "\tqcom,idle-timeout = <64>;",
-        "\tqcom,idle-timeout = <32>;",
-        "sdmmagpie-gpu.dtsi idle-timeout 32ms",
+        "\tqcom,idle-timeout = <48>;",
+        "sdmmagpie-gpu.dtsi idle-timeout 48ms",
     )
     gpu_dts_path.write_text(gpu_dts, encoding="utf-8")
 
@@ -467,9 +646,9 @@ def patch_thermal_sched_cooling() -> None:
         "\t\t\t\ttemperature = <95000>;\n"
         "\t\t\t\thysteresis = <0>;",
         "\t\t\tgpu_trip: gpu-trip {\n"
-        "\t\t\t\ttemperature = <70000>;\n"
+        "\t\t\t\ttemperature = <78000>;\n"
         "\t\t\t\thysteresis = <5000>;",
-        "sdmmagpie-thermal.dtsi gpu_trip 70C",
+        "sdmmagpie-thermal.dtsi gpu_trip 78C",
     )
     cpu_step_nodes = [
         ("cpu0_config", "cpu0-config"),
@@ -490,14 +669,14 @@ def patch_thermal_sched_cooling() -> None:
             "\t\t\t\ttemperature = <110000>;\n"
             "\t\t\t\thysteresis = <10000>;",
             f"\t\t\t{label}: {node} {{\n"
-            "\t\t\t\ttemperature = <68000>;\n"
+            "\t\t\t\ttemperature = <78000>;\n"
             "\t\t\t\thysteresis = <5000>;",
-            f"sdmmagpie-thermal.dtsi {label} 68C",
+            f"sdmmagpie-thermal.dtsi {label} 78C",
         )
     skin_trips = [
-        ("gold_trip", "gold-trip", 50000, 0, 37000, 2000),
-        ("skin_gpu_trip", "skin-gpu-trip", 52000, 4000, 38000, 2000),
-        ("silver_trip", "silver-trip", 54000, 0, 39000, 2000),
+        ("gold_trip", "gold-trip", 50000, 0, 41000, 2000),
+        ("skin_gpu_trip", "skin-gpu-trip", 52000, 4000, 42000, 2000),
+        ("silver_trip", "silver-trip", 54000, 0, 43000, 2000),
     ]
     for label, node, old_t, old_h, new_t, new_h in skin_trips:
         th = replace_once(
@@ -511,9 +690,9 @@ def patch_thermal_sched_cooling() -> None:
             f"sdmmagpie-thermal.dtsi {label} {new_t // 1000}C",
         )
     batt_trips = [
-        ("batt_trip0", "batt-trip0", 43000, 4000, 38000, 2000),
-        ("batt_trip1", "batt-trip1", 45000, 2000, 40000, 2000),
-        ("batt_trip2", "batt-trip2", 47000, 2000, 42000, 2000),
+        ("batt_trip0", "batt-trip0", 43000, 4000, 40000, 2000),
+        ("batt_trip1", "batt-trip1", 45000, 2000, 42000, 2000),
+        ("batt_trip2", "batt-trip2", 47000, 2000, 44000, 2000),
     ]
     for label, node, old_t, old_h, new_t, new_h in batt_trips:
         th = replace_once(
@@ -1288,7 +1467,7 @@ def patch_touchscreen_charger_jitter() -> None:
 
 
 def patch_step_chg_jeita() -> None:
-    """Enforce progressive kernel-level cool-charging FCC cap in step-chg-jeita.c."""
+    """Enforce progressive cool-charging FCC cap and overcharge protection in step-chg-jeita.c."""
     step_path = pathlib.Path("drivers/power/supply/qcom/step-chg-jeita.c")
     if not step_path.is_file():
         print(f"ERROR: {step_path} not found", file=sys.stderr)
@@ -1296,6 +1475,20 @@ def patch_step_chg_jeita() -> None:
 
     print("-> Patching drivers/power/supply/qcom/step-chg-jeita.c...")
     step = step_path.read_text(encoding="utf-8")
+
+    # 1. Define OVERCHARGE_VOTER and configurable charge_limit module param (default 100%)
+    step = replace_once(
+        step,
+        '#define BATT_PROFILE_VOTER\t"BATT_PROFILE_VOTER"\n\n#define is_between',
+        '#define BATT_PROFILE_VOTER\t"BATT_PROFILE_VOTER"\n'
+        '#define OVERCHARGE_VOTER\t"OVERCHARGE_VOTER"\n\n'
+        "static int charge_limit = 100;\n"
+        "module_param(charge_limit, int, 0644);\n"
+        "static bool overcharge_cut;\n\n#define is_between",
+        "step-chg-jeita OVERCHARGE_VOTER and charge_limit param",
+    )
+
+    # 2. Progressive cool-charging FCC cap in handle_jeita()
     step = replace_once(
         step,
         "\tif (rc < 0)\n"
@@ -1319,6 +1512,90 @@ def patch_step_chg_jeita() -> None:
         "\tif (!chip->fcc_votable)",
         "step-chg-jeita progressive cool-charging FCC cap",
     )
+
+    # 3. Warm float-voltage derating (<=4.35V >=38.5C) and 4.45V ceiling
+    step = replace_once(
+        step,
+        "set_jeita_fv:\n"
+        "\tvote(chip->fv_votable, JEITA_VOTER, fv_uv ? true : false, fv_uv);",
+        "set_jeita_fv:\n"
+        "\tif (temp >= 385 && (fv_uv == 0 || fv_uv > 4350000))\n"
+        "\t\tfv_uv = 4350000;\n"
+        "\telse if (fv_uv > 4450000)\n"
+        "\t\tfv_uv = 4450000;\n"
+        "\tvote(chip->fv_votable, JEITA_VOTER, fv_uv ? true : false, fv_uv);",
+        "step-chg-jeita warm float-voltage derating and 4.45V cap",
+    )
+
+    # 4. Overcharge cutoff helper with 5% hysteresis right before status_change_work()
+    step = replace_once(
+        step,
+        "\treturn rc;\n"
+        "}\n\n"
+        "static void status_change_work(struct work_struct *work)",
+        "\treturn rc;\n"
+        "}\n\n"
+        "static void handle_overcharge_protect(struct step_chg_info *chip)\n"
+        "{\n"
+        "\tstruct votable *chg_disable_votable = find_votable(\"CHG_DISABLE\");\n"
+        "\tstruct votable *cp_disable_votable = find_votable(\"CP_DISABLE\");\n"
+        "\tunion power_supply_propval prop = {0, };\n"
+        "\tint soc, vbat_uv = 0, limit = charge_limit;\n"
+        "\n"
+        "\tif (!is_usb_available(chip) ||\n"
+        "\t    power_supply_get_property(chip->usb_psy,\n"
+        "\t\t    POWER_SUPPLY_PROP_PRESENT, &prop) < 0 ||\n"
+        "\t    !prop.intval || limit < 50 || limit > 100) {\n"
+        "\t\tovercharge_cut = false;\n"
+        "\t\tgoto apply_vote;\n"
+        "\t}\n"
+        "\n"
+        "\tif (!is_bms_available(chip) ||\n"
+        "\t    power_supply_get_property(chip->bms_psy,\n"
+        "\t\t    POWER_SUPPLY_PROP_CAPACITY, &prop) < 0)\n"
+        "\t\treturn;\n"
+        "\tsoc = prop.intval;\n"
+        "\n"
+        "\tif (power_supply_get_property(chip->bms_psy,\n"
+        "\t\t    POWER_SUPPLY_PROP_VOLTAGE_NOW, &prop) == 0)\n"
+        "\t\tvbat_uv = prop.intval;\n"
+        "\n"
+        "\tif (soc >= limit || vbat_uv >= 4460000)\n"
+        "\t\tovercharge_cut = true;\n"
+        "\telse if (overcharge_cut && soc <= (limit - 5) && vbat_uv < 4400000)\n"
+        "\t\tovercharge_cut = false;\n"
+        "\n"
+        "apply_vote:\n"
+        "\tif (chg_disable_votable)\n"
+        "\t\tvote(chg_disable_votable, OVERCHARGE_VOTER, overcharge_cut, 0);\n"
+        "\tif (cp_disable_votable)\n"
+        "\t\tvote(cp_disable_votable, OVERCHARGE_VOTER, overcharge_cut, 0);\n"
+        "}\n\n"
+        "static void status_change_work(struct work_struct *work)",
+        "step-chg-jeita handle_overcharge_protect helper",
+    )
+
+    # 5. Invoke handle_overcharge_protect(chip) in status_change_work()
+    step = replace_once(
+        step,
+        "\t\t\t} else if (soc_vote_flag) {\n"
+        "\t\t\t\tvote(chip->fcc_votable, SOC_CHG_VOTER, false, 0);\n"
+        "\t\t\t\tsoc_vote_flag = false;\n"
+        "\t\t\t}\n"
+        "\t\t}\n"
+        "\t}\n\n"
+        "\t/* Remove stale votes on USB removal */",
+        "\t\t\t} else if (soc_vote_flag) {\n"
+        "\t\t\t\tvote(chip->fcc_votable, SOC_CHG_VOTER, false, 0);\n"
+        "\t\t\t\tsoc_vote_flag = false;\n"
+        "\t\t\t}\n"
+        "\t\t}\n"
+        "\t}\n\n"
+        "\thandle_overcharge_protect(chip);\n\n"
+        "\t/* Remove stale votes on USB removal */",
+        "step-chg-jeita invoke handle_overcharge_protect in status_change_work",
+    )
+
     step_path.write_text(step, encoding="utf-8")
 
 

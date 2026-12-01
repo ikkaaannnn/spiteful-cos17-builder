@@ -773,7 +773,9 @@ def patch_touchscreen_charger_jitter() -> None:
          only update charger_status on success; guard against PM-suspended I2C.
        - Force-resync charger mode in goodix_ts_resume() so plugging/unplugging
          while screen is off or IC reset on wake never loses charger mode.
-       - Apply a <=3px stationary micro-jitter deadzone filter to active fingers
+       - Reject vertical-strip ghost-touch storms (>=3 simultaneous contacts
+         within <=120px X band spanning >=200px Y) in goodix_ts_report_finger().
+       - Apply a <=6px stationary micro-jitter deadzone filter to active fingers
          only while charger_status == 1.
     2. FocalTech FT3658U:
        - Retry FTS_REG_CHARGER_MODE_EN (0x8B) writes up to 3x on I2C contention.
@@ -817,7 +819,69 @@ def patch_touchscreen_charger_jitter() -> None:
 
         gt_core = gt_core_path.read_text(encoding="utf-8", errors="ignore")
 
-        # 1a. Active micro-jitter deadzone filter (<=3px) while charging
+        # 1a-pre. Vertical-strip ghost-touch storm rejection (>=3 contacts in <=120px X band spanning >=200px Y)
+        gt_core = replace_once(
+            gt_core,
+            "\t\tfod_up_area = core_data->fod_area;\n"
+            "\t\tcore_data->fod_area = 0;\n"
+            "\t}\n"
+            "\n"
+            "\n"
+            "\tfor (i = 0; i < GOODIX_MAX_TOUCH; i++) {",
+            "\t\tfod_up_area = core_data->fod_area;\n"
+            "\t\tcore_data->fod_area = 0;\n"
+            "\t}\n"
+            "\n"
+            "\t{\n"
+            "\t\tu32 ghost_mask = 0;\n"
+            "\t\tint j;\n"
+            "\n"
+            "\t\tfor (i = 0; i < GOODIX_MAX_TOUCH; i++) {\n"
+            "\t\t\tint col_cnt = 0;\n"
+            "\t\t\tint min_y = 0x7fffffff;\n"
+            "\t\t\tint max_y = -1;\n"
+            "\n"
+            "\t\t\tif (touch_data->coords[i].status != TS_TOUCH)\n"
+            "\t\t\t\tcontinue;\n"
+            "\t\t\tfor (j = 0; j < GOODIX_MAX_TOUCH; j++) {\n"
+            "\t\t\t\tint dx;\n"
+            "\n"
+            "\t\t\t\tif (touch_data->coords[j].status != TS_TOUCH)\n"
+            "\t\t\t\t\tcontinue;\n"
+            "\t\t\t\tdx = (int)touch_data->coords[j].x -\n"
+            "\t\t\t\t     (int)touch_data->coords[i].x;\n"
+            "\t\t\t\tif (dx >= -120 && dx <= 120) {\n"
+            "\t\t\t\t\tint cy = (int)touch_data->coords[j].y;\n"
+            "\n"
+            "\t\t\t\t\tcol_cnt++;\n"
+            "\t\t\t\t\tif (cy < min_y)\n"
+            "\t\t\t\t\t\tmin_y = cy;\n"
+            "\t\t\t\t\tif (cy > max_y)\n"
+            "\t\t\t\t\t\tmax_y = cy;\n"
+            "\t\t\t\t}\n"
+            "\t\t\t}\n"
+            "\t\t\tif (col_cnt >= 3 && (max_y - min_y) >= 200)\n"
+            "\t\t\t\tghost_mask |= (1U << i);\n"
+            "\t\t}\n"
+            "\t\tif (ghost_mask) {\n"
+            "\t\t\tfor (i = 0; i < GOODIX_MAX_TOUCH; i++) {\n"
+            "\t\t\t\tif (!(ghost_mask & (1U << i)))\n"
+            "\t\t\t\t\tcontinue;\n"
+            "\t\t\t\tif (test_bit(i, &core_data->touch_id))\n"
+            "\t\t\t\t\ttouch_data->coords[i].status = TS_RELEASE;\n"
+            "\t\t\t\telse\n"
+            "\t\t\t\t\ttouch_data->coords[i].status = 0;\n"
+            "\t\t\t\tif (touch_num > 0)\n"
+            "\t\t\t\t\ttouch_num--;\n"
+            "\t\t\t}\n"
+            "\t\t}\n"
+            "\t}\n"
+            "\n"
+            "\tfor (i = 0; i < GOODIX_MAX_TOUCH; i++) {",
+            "gt9896 goodix_ts_report_finger vertical-strip ghost-touch rejection",
+        )
+
+        # 1a. Active micro-jitter deadzone filter (<=6px) while charging
         gt_core = replace_once(
             gt_core,
             "\t\tinput_mt_slot(dev, i);\n"
@@ -845,7 +909,7 @@ def patch_touchscreen_charger_jitter() -> None:
             "\t\t\tif (core_data->charger_status > 0 && test_bit(i, &core_data->touch_id)) {\n"
             "\t\t\t\tint dx = rep_x - (int)pre_coords[i].x;\n"
             "\t\t\t\tint dy = rep_y - (int)pre_coords[i].y;\n"
-            "\t\t\t\tif (dx >= -3 && dx <= 3 && dy >= -3 && dy <= 3) {\n"
+            "\t\t\t\tif (dx >= -6 && dx <= 6 && dy >= -6 && dy <= 6) {\n"
             "\t\t\t\t\trep_x = pre_coords[i].x;\n"
             "\t\t\t\t\trep_y = pre_coords[i].y;\n"
             "\t\t\t\t}\n"

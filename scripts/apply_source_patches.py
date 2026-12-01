@@ -722,94 +722,466 @@ def patch_device_kernel_bugs() -> None:
 
 
 def patch_touchscreen_charger_jitter() -> None:
-    """Fix touchscreen jitter and phantom touches during charging by:
-    1. Ensuring SMB5 charger driver broadcasts power_supply_changed events on cable plugin/type detection.
-    2. Extending touchscreen power_supply notifier checks across all charger types (usb, main, battery, bms, charger).
-    3. Ensuring touchscreen drivers activate charger mode (noise-filter / frequency-hopping) on charger connect.
-    4. Adding a micro-jitter deadzone filter (<=2px) to touchscreen coordinate reporting during charging.
+    """Fix touchscreen jitter and ghost touch during charging on sweet panels
+    (Goodix GT9896 and FocalTech FT3658U):
+    1. Goodix GT9896:
+       - Always register power_supply notifier even if battery_psy is not yet
+         probed at boot, and queue initial charger sync on probe.
+       - Use power_supply_is_system_supplied() (plus battery_psy fallback for
+         CHARGING/FULL) so charger noise-filter mode (0x4160 cmd 0x06) stays
+         active for all charger types, thermal pauses, and 100% full state.
+       - Return I2C write status from goodix_charger_in/out with retry delay and
+         only update charger_status on success; guard against PM-suspended I2C.
+       - Force-resync charger mode in goodix_ts_resume() so plugging/unplugging
+         while screen is off or IC reset on wake never loses charger mode.
+       - Apply a <=3px stationary micro-jitter deadzone filter to active fingers
+         only while charger_status == 1.
+    2. FocalTech FT3658U:
+       - Retry FTS_REG_CHARGER_MODE_EN (0x8B) writes up to 3x on I2C contention.
+       - Queue initial charger sync on probe (fixes booting while plugged in).
+       - Reset charger_mode before queueing power_supply_work in fts_ts_resume()
+         so 0x8B is always rewritten after IC hardware reset.
+       - Apply a <=3px stationary micro-jitter deadzone filter to active fingers
+         only while charger_mode is enabled.
     """
-    print("-> Patching touchscreen drivers & SMB5 charger for charging jitter fix...")
+    print("-> Patching sweet touchscreen drivers (gt9896 + k6_focaltech_3658u) for charging jitter/ghost-touch fix...")
 
-    # 1. Guarantee SMB5 charger broadcasts power_supply_changed when charger state changes
-    smb_path = pathlib.Path("drivers/power/supply/qcom/smb5-lib.c")
-    if smb_path.is_file():
-        smb = smb_path.read_text(encoding="utf-8")
-        if "power_supply_changed(chg->usb_psy);" not in smb:
-            smb_patched = replace_optional(
-                smb,
-                "\tif (chg->real_charger_type != POWER_SUPPLY_TYPE_UNKNOWN) {",
-                "\tif (chg->usb_psy)\n\t\tpower_supply_changed(chg->usb_psy);\n"
-                "\tif (chg->batt_psy)\n\t\tpower_supply_changed(chg->batt_psy);\n"
-                "\tif (chg->real_charger_type != POWER_SUPPLY_TYPE_UNKNOWN) {",
-                "smb5-lib broadcast power_supply_changed on plugin",
-            )
-            if smb_patched != smb:
-                smb_path.write_text(smb_patched, encoding="utf-8")
+    # --- 1. Goodix GT9896 ---
+    gt_h_path = pathlib.Path("drivers/input/touchscreen/gt9896/goodix_ts_core.h")
+    gt_i2c_path = pathlib.Path("drivers/input/touchscreen/gt9896/goodix_ts_i2c.c")
+    gt_core_path = pathlib.Path("drivers/input/touchscreen/gt9896/goodix_ts_core.c")
 
-    # 2. Patch touchscreen drivers for robust power supply detection & micro-jitter filtering
-    search_dirs = [pathlib.Path("drivers/input/touchscreen"), pathlib.Path("techpack")]
-    ts_files = []
-    for d in search_dirs:
-        if d.is_dir():
-            ts_files.extend(d.rglob("*.c"))
+    if gt_h_path.is_file() and gt_i2c_path.is_file() and gt_core_path.is_file():
+        print("-> Patching drivers/input/touchscreen/gt9896/...")
 
-    patched_count = 0
-    for ts_file in ts_files:
-        try:
-            content = ts_file.read_text(encoding="utf-8", errors="ignore")
-        except Exception as e:
-            print(f"   - Warning: skipping {ts_file} read error: {e}")
-            continue
+        gt_h = gt_h_path.read_text(encoding="utf-8", errors="ignore")
+        gt_h = replace_once(
+            gt_h,
+            "extern void goodix_charger_in(struct goodix_ts_core *core_data);",
+            "extern int goodix_charger_in(struct goodix_ts_core *core_data);",
+            "gt9896 goodix_ts_core.h return int from goodix_charger_in",
+        )
+        gt_h_path.write_text(gt_h, encoding="utf-8")
 
-        modified = False
+        gt_i2c = gt_i2c_path.read_text(encoding="utf-8", errors="ignore")
+        gt_i2c = replace_once(
+            gt_i2c,
+            "\t/*init charger status*/\n"
+            "\tif (goodix_core_data->charger_status)\n"
+            "\t\tgoodix_charger_in(goodix_core_data);",
+            "\t/*init charger status*/\n"
+            "\tif (goodix_core_data->charger_status > 0)\n"
+            "\t\tgoodix_charger_in(goodix_core_data);",
+            "gt9896 goodix_ts_i2c.c guard charger_status > 0 on hw_reset",
+        )
+        gt_i2c_path.write_text(gt_i2c, encoding="utf-8")
 
-        # Fallback for power_supply_get_by_name("usb")
-        if 'power_supply_get_by_name("usb")' in content and 'power_supply_get_by_name("main")' not in content:
-            content = content.replace(
-                'power_supply_get_by_name("usb")',
-                '(power_supply_get_by_name("usb") ? power_supply_get_by_name("usb") : '
-                '(power_supply_get_by_name("main") ? power_supply_get_by_name("main") : '
-                '(power_supply_get_by_name("battery") ? power_supply_get_by_name("battery") : '
-                'power_supply_get_by_name("bms"))))'
-            )
-            modified = True
-            print(f"   - Patched {ts_file} (fallback charger power_supply search)")
+        gt_core = gt_core_path.read_text(encoding="utf-8", errors="ignore")
 
-        # Expand PSY_EVENT_PROP_CHANGED notifier charger supply type checks
-        if "POWER_SUPPLY_TYPE_USB" in content and "POWER_SUPPLY_TYPE_BATTERY" not in content:
-            content = content.replace(
-                "psy->desc->type == POWER_SUPPLY_TYPE_USB",
-                "(psy->desc->type == POWER_SUPPLY_TYPE_USB || psy->desc->type == POWER_SUPPLY_TYPE_BATTERY || psy->desc->type == POWER_SUPPLY_TYPE_MAINS)"
-            )
-            modified = True
-            print(f"   - Patched {ts_file} (expanded charger supply type checks)")
+        # 1a. Active micro-jitter deadzone filter (<=3px) while charging
+        gt_core = replace_once(
+            gt_core,
+            "\t\tinput_mt_slot(dev, i);\n"
+            "\t\tinput_mt_report_slot_state(dev, MT_TOOL_FINGER, true);\n"
+            "\t\tinput_report_abs(dev, ABS_MT_POSITION_X,\n"
+            "\t\t\t\ttouch_data->coords[i].x);\n"
+            "\t\tinput_report_abs(dev, ABS_MT_POSITION_Y,\n"
+            "\t\t\t\ttouch_data->coords[i].y);\n"
+            "\t\t/*input_report_abs(dev, ABS_MT_TOUCH_MAJOR,\n"
+            "\t\t\t\ttouch_data->coords[i].w);*/\n"
+            "\t\tinput_report_abs(dev, ABS_MT_WIDTH_MAJOR,\n"
+            "\t\t\t\t core_data->fod_area);\n"
+            "\t\tif((touch_data->coords[i].x - pre_coords[i].x ||\n"
+            "\t\t\t\ttouch_data->coords[i].y - pre_coords[i].y) &&\n"
+            "\t\t\t\ttest_bit(i, &core_data->touch_id) &&\n"
+            "\t\t\t\tpre_coords[i].status == 0) {\n"
+            "\t\t\tts_debug(\"finger report move:%d\", i);\n"
+            "\t\t\tpre_coords[i].status = 1;\n"
+            "\t\t}\n"
+            "\t\tpre_coords[i].x = (u16)touch_data->coords[i].x;\n"
+            "\t\tpre_coords[i].y = (u16)touch_data->coords[i].y;",
+            "\t\t{\n"
+            "\t\t\tint rep_x = touch_data->coords[i].x;\n"
+            "\t\t\tint rep_y = touch_data->coords[i].y;\n"
+            "\t\t\tif (core_data->charger_status > 0 && test_bit(i, &core_data->touch_id)) {\n"
+            "\t\t\t\tint dx = rep_x - (int)pre_coords[i].x;\n"
+            "\t\t\t\tint dy = rep_y - (int)pre_coords[i].y;\n"
+            "\t\t\t\tif (dx >= -3 && dx <= 3 && dy >= -3 && dy <= 3) {\n"
+            "\t\t\t\t\trep_x = pre_coords[i].x;\n"
+            "\t\t\t\t\trep_y = pre_coords[i].y;\n"
+            "\t\t\t\t}\n"
+            "\t\t\t}\n"
+            "\t\t\tinput_mt_slot(dev, i);\n"
+            "\t\t\tinput_mt_report_slot_state(dev, MT_TOOL_FINGER, true);\n"
+            "\t\t\tinput_report_abs(dev, ABS_MT_POSITION_X, rep_x);\n"
+            "\t\t\tinput_report_abs(dev, ABS_MT_POSITION_Y, rep_y);\n"
+            "\t\t\t/*input_report_abs(dev, ABS_MT_TOUCH_MAJOR,\n"
+            "\t\t\t\t\ttouch_data->coords[i].w);*/\n"
+            "\t\t\tinput_report_abs(dev, ABS_MT_WIDTH_MAJOR,\n"
+            "\t\t\t\t\t core_data->fod_area);\n"
+            "\t\t\tif ((rep_x - pre_coords[i].x ||\n"
+            "\t\t\t\t\trep_y - pre_coords[i].y) &&\n"
+            "\t\t\t\t\ttest_bit(i, &core_data->touch_id) &&\n"
+            "\t\t\t\t\tpre_coords[i].status == 0) {\n"
+            "\t\t\t\tts_debug(\"finger report move:%d\", i);\n"
+            "\t\t\t\tpre_coords[i].status = 1;\n"
+            "\t\t\t}\n"
+            "\t\t\tpre_coords[i].x = (u16)rep_x;\n"
+            "\t\t\tpre_coords[i].y = (u16)rep_y;\n"
+            "\t\t}",
+            "gt9896 goodix_ts_report_finger charging micro-jitter filter",
+        )
 
-        # Add charging micro-jitter filter helper function at top-level after includes
-        if ts_file.name not in ("of_touchscreen.c", "touchscreen_core.c") and "ABS_MT_POSITION_X" in content and "charging_filter_coord" not in content:
-            jitter_filter_code = (
-                "\n/* Micro-jitter deadzone filter when charging (fixes touch jitter on fast chargers) */\n"
-                "static inline int charging_filter_coord(int current_val, int last_val, int is_charging) {\n"
-                "    if (is_charging && last_val > 0) {\n"
-                "        int diff = current_val - last_val;\n"
-                "        if (diff >= -2 && diff <= 2)\n"
-                "            return last_val;\n"
-                "    }\n"
-                "    return current_val;\n"
-                "}\n\n"
-            )
-            last_inc = content.rfind("#include")
-            if last_inc != -1:
-                end_line = content.find("\n", last_inc)
-                if end_line != -1:
-                    content = content[:end_line + 1] + jitter_filter_code + content[end_line + 1:]
-                    modified = True
-                    print(f"   - Patched {ts_file} (added top-level charging micro-jitter filter helper)")
+        # 1b. Force-resync charger mode in goodix_ts_resume()
+        gt_core = replace_once(
+            gt_core,
+            "\tts_info(\"try notify resume\");\n"
+            "\tgoodix_ts_blocking_notify(NOTIFY_RESUME, NULL);\n"
+            "out:",
+            "\tts_info(\"try notify resume\");\n"
+            "\tgoodix_ts_blocking_notify(NOTIFY_RESUME, NULL);\n"
+            "\tcore_data->charger_status = -1;\n"
+            "\tif (core_data->power_supply_wq)\n"
+            "\t\tqueue_work(core_data->power_supply_wq, &core_data->power_supply_work);\n"
+            "out:",
+            "gt9896 goodix_ts_resume force charger mode resync",
+        )
 
-        if modified:
-            ts_file.write_text(content, encoding="utf-8")
-            patched_count += 1
+        # 1c. Robust charger_in/out with return value + reliable power_supply_work
+        gt_core = replace_once(
+            gt_core,
+            "void goodix_charger_in(struct goodix_ts_core *core_data)\n"
+            "{\n"
+            "\tstruct goodix_ts_device *ts_dev = core_data->ts_dev;\n"
+            "\tu8 charger_in_cmd[] = {0x06, 0x00, 0x00, 0x00, 0x06};\n"
+            "\tint ret = -1, retry;\n"
+            "\n"
+            "\tts_info(\"charger state IN\");\n"
+            "\tretry = 3;\n"
+            "\tmutex_lock(&ts_dev->charger_mutex);\n"
+            "\tdo {\n"
+            "\t\tret = ts_dev->hw_ops->write(ts_dev, 0x4160,\n"
+            "\t\t\t\tcharger_in_cmd, sizeof(charger_in_cmd));\n"
+            "\t} while (ret && retry--);\n"
+            "\tmutex_unlock(&ts_dev->charger_mutex);\n"
+            "}\n"
+            "static void goodix_charger_out(struct goodix_ts_core *core_data)\n"
+            "{\n"
+            "\tstruct goodix_ts_device *ts_dev = core_data->ts_dev;\n"
+            "\tu8 charger_out_cmd[] = {0x07, 0x00, 0x00, 0x00, 0x07};\n"
+            "\tint ret = -1, retry;\n"
+            "\n"
+            "\tts_info(\"charger state OUT\");\n"
+            "\tretry = 3;\n"
+            "\tmutex_lock(&ts_dev->charger_mutex);\n"
+            "\tdo {\n"
+            "\t\tret = ts_dev->hw_ops->write(ts_dev, 0x4160,\n"
+            "\t\t\t\tcharger_out_cmd, sizeof(charger_out_cmd));\n"
+            "\t} while (ret && retry--);\n"
+            "\tmutex_unlock(&ts_dev->charger_mutex);\n"
+            "}\n"
+            "\n"
+            "static void goodix_power_supply_work(struct work_struct *work)\n"
+            "{\n"
+            "\tint ret;\n"
+            "\tstruct goodix_ts_core *core_data = container_of(work, struct goodix_ts_core, power_supply_work);\n"
+            "\tstruct goodix_ts_device *ts_dev = core_data->ts_dev;\n"
+            "\tunion power_supply_propval cur_chgr = {0,};\n"
+            "\tstatic u8 is_usb_exit = 0;\n"
+            "\n"
+            "\tif (!core_data)\n"
+            "\t\treturn;\n"
+            "\n"
+            "\tif (atomic_read(&core_data->suspended) == 1 && !core_data->gesture_enabled) {\n"
+            "\t\treturn;\n"
+            "\t}\n"
+            "\n"
+            "\tif (!core_data->battery_psy) {\n"
+            "\t\tts_err(\"battery psy is NULL, something error!!\");\n"
+            "\t\treturn;\n"
+            "\t}\n"
+            "\tpm_stay_awake(ts_dev->dev);\n"
+            "\tret = power_supply_get_property(core_data->battery_psy, POWER_SUPPLY_PROP_STATUS, &cur_chgr);\n"
+            "\tif (ret < 0) {\n"
+            "\t\tts_err(\"get psy property failed!!, skip charger mode handler\");\n"
+            "\t\tgoto out;\n"
+            "\t}\n"
+            "\n"
+            "\tswitch (cur_chgr.intval) {\n"
+            "\tcase CHARGER_ON:\n"
+            "\t\tif (0 == is_usb_exit) {\n"
+            "\t\t\tgoodix_charger_in(core_data);\n"
+            "\t\t\tcore_data->charger_status = 1;\n"
+            "\t\t\tis_usb_exit = 1;\n"
+            "\t\t}\n"
+            "\t\tbreak;\n"
+            "\tcase CHARGER_OFF:\n"
+            "\t\tif (1 == is_usb_exit) {\n"
+            "\t\t\tgoodix_charger_out(core_data);\n"
+            "\t\t\tcore_data->charger_status = 0;\n"
+            "\t\t\tis_usb_exit = 0;\n"
+            "\t\t}\n"
+            "\t\tbreak;\n"
+            "\tdefault :\n"
+            "\t\tts_err(\"unsupport charger state %d\", cur_chgr.intval);\n"
+            "\t\tbreak;\n"
+            "\t}\n"
+            "out:\n"
+            "\tpm_relax(ts_dev->dev);\n"
+            "}",
+            "int goodix_charger_in(struct goodix_ts_core *core_data)\n"
+            "{\n"
+            "\tstruct goodix_ts_device *ts_dev = core_data->ts_dev;\n"
+            "\tu8 charger_in_cmd[] = {0x06, 0x00, 0x00, 0x00, 0x06};\n"
+            "\tint ret = -1, retry = 3;\n"
+            "\n"
+            "\tts_info(\"charger state IN\");\n"
+            "\tmutex_lock(&ts_dev->charger_mutex);\n"
+            "\tdo {\n"
+            "\t\tret = ts_dev->hw_ops->write(ts_dev, 0x4160,\n"
+            "\t\t\t\tcharger_in_cmd, sizeof(charger_in_cmd));\n"
+            "\t\tif (ret)\n"
+            "\t\t\tmsleep(10);\n"
+            "\t} while (ret && retry--);\n"
+            "\tmutex_unlock(&ts_dev->charger_mutex);\n"
+            "\tif (ret)\n"
+            "\t\tts_err(\"failed to set charger state IN: %d\", ret);\n"
+            "\treturn ret;\n"
+            "}\n"
+            "static int goodix_charger_out(struct goodix_ts_core *core_data)\n"
+            "{\n"
+            "\tstruct goodix_ts_device *ts_dev = core_data->ts_dev;\n"
+            "\tu8 charger_out_cmd[] = {0x07, 0x00, 0x00, 0x00, 0x07};\n"
+            "\tint ret = -1, retry = 3;\n"
+            "\n"
+            "\tts_info(\"charger state OUT\");\n"
+            "\tmutex_lock(&ts_dev->charger_mutex);\n"
+            "\tdo {\n"
+            "\t\tret = ts_dev->hw_ops->write(ts_dev, 0x4160,\n"
+            "\t\t\t\tcharger_out_cmd, sizeof(charger_out_cmd));\n"
+            "\t\tif (ret)\n"
+            "\t\t\tmsleep(10);\n"
+            "\t} while (ret && retry--);\n"
+            "\tmutex_unlock(&ts_dev->charger_mutex);\n"
+            "\tif (ret)\n"
+            "\t\tts_err(\"failed to set charger state OUT: %d\", ret);\n"
+            "\treturn ret;\n"
+            "}\n"
+            "\n"
+            "static void goodix_power_supply_work(struct work_struct *work)\n"
+            "{\n"
+            "\tint ret, charger_on;\n"
+            "\tstruct goodix_ts_core *core_data = container_of(work, struct goodix_ts_core, power_supply_work);\n"
+            "\tstruct goodix_ts_device *ts_dev;\n"
+            "\tunion power_supply_propval cur_chgr = {0,};\n"
+            "\n"
+            "\tif (!core_data || !core_data->ts_dev)\n"
+            "\t\treturn;\n"
+            "\tts_dev = core_data->ts_dev;\n"
+            "\n"
+            "\tif (atomic_read(&core_data->suspended) == 1 && !core_data->gesture_enabled)\n"
+            "\t\treturn;\n"
+            "#ifdef CONFIG_PM\n"
+            "\tif (core_data->tp_pm_suspend)\n"
+            "\t\treturn;\n"
+            "#endif\n"
+            "\n"
+            "\tpm_stay_awake(ts_dev->dev);\n"
+            "\tcharger_on = !!power_supply_is_system_supplied();\n"
+            "\tif (!charger_on) {\n"
+            "\t\tif (!core_data->battery_psy)\n"
+            "\t\t\tcore_data->battery_psy = power_supply_get_by_name(\"battery\");\n"
+            "\t\tif (core_data->battery_psy &&\n"
+            "\t\t    power_supply_get_property(core_data->battery_psy,\n"
+            "\t\t\t    POWER_SUPPLY_PROP_STATUS, &cur_chgr) == 0) {\n"
+            "\t\t\tif (cur_chgr.intval == POWER_SUPPLY_STATUS_CHARGING ||\n"
+            "\t\t\t    cur_chgr.intval == POWER_SUPPLY_STATUS_FULL)\n"
+            "\t\t\t\tcharger_on = 1;\n"
+            "\t\t}\n"
+            "\t}\n"
+            "\n"
+            "\tif (charger_on == core_data->charger_status)\n"
+            "\t\tgoto out;\n"
+            "\n"
+            "\tif (charger_on) {\n"
+            "\t\tret = goodix_charger_in(core_data);\n"
+            "\t\tif (ret == 0)\n"
+            "\t\t\tcore_data->charger_status = 1;\n"
+            "\t} else {\n"
+            "\t\tret = goodix_charger_out(core_data);\n"
+            "\t\tif (ret == 0)\n"
+            "\t\t\tcore_data->charger_status = 0;\n"
+            "\t}\n"
+            "out:\n"
+            "\tpm_relax(ts_dev->dev);\n"
+            "}",
+            "gt9896 goodix_power_supply_work reliable charger detection",
+        )
 
-    print(f"   - Touchscreen charger jitter patches processed (modified {patched_count} files)")
+        # 1d. Always register power_supply notifier at probe + initial sync
+        gt_core = replace_once(
+            gt_core,
+            "\tcore_data->battery_psy = power_supply_get_by_name(\"battery\");\n"
+            "\tif (!core_data->battery_psy) {\n"
+            "\t\tmdelay(50);\n"
+            "\t\tcore_data->battery_psy = power_supply_get_by_name(\"battery\");\n"
+            "\t}\n"
+            "\n"
+            "\tif (!core_data->battery_psy) {\n"
+            "\t\tts_info(\"get battery psy failed, don't register callback for charger mode\");\n"
+            "\t} else {\n"
+            "\t\tcore_data->power_supply_notif.notifier_call = goodix_power_supply_event;\n"
+            "\t\tpower_supply_reg_notifier(&core_data->power_supply_notif);\n"
+            "\t\tts_info(\"register callback for charger mode successful\");\n"
+            "\t}",
+            "\tcore_data->battery_psy = power_supply_get_by_name(\"battery\");\n"
+            "\tcore_data->charger_status = -1;\n"
+            "\tcore_data->power_supply_notif.notifier_call = goodix_power_supply_event;\n"
+            "\tpower_supply_reg_notifier(&core_data->power_supply_notif);\n"
+            "\tqueue_work(core_data->power_supply_wq, &core_data->power_supply_work);\n"
+            "\tts_info(\"register callback for charger mode successful\");",
+            "gt9896 probe unconditional power_supply notifier and initial sync",
+        )
+
+        gt_core_path.write_text(gt_core, encoding="utf-8")
+    else:
+        print("   - gt9896 driver files not found; skipping")
+
+    # --- 2. FocalTech FT3658U ---
+    fts_core_path = pathlib.Path("drivers/input/touchscreen/k6_focaltech_3658u/focaltech_core.c")
+    if fts_core_path.is_file():
+        print("-> Patching drivers/input/touchscreen/k6_focaltech_3658u/focaltech_core.c...")
+        fts = fts_core_path.read_text(encoding="utf-8", errors="ignore")
+
+        # 2a. Active micro-jitter deadzone filter (<=3px) while charging in fts_input_report_b
+        fts = replace_once(
+            fts,
+            "\tint i = 0;\n"
+            "\tint touch_down_point_cur = 0;\n"
+            "\tint touch_point_pre = ts_data->touch_points;\n"
+            "\tu32 max_touch_num = ts_data->pdata->max_touch_number;\n"
+            "\tbool touch_event_coordinate = false;\n"
+            "\tstruct input_dev *input_dev = ts_data->input_dev;\n"
+            "\tfor (i = 0; i < ts_data->touch_event_num; i++) {\n"
+            "\t\tif (fts_input_report_key(ts_data, &events[i]) == 0) {\n"
+            "\t\t\tcontinue;\n"
+            "\t\t}\n"
+            "\t\ttouch_event_coordinate = true;\n"
+            "\t\tif (EVENT_DOWN(events[i].flag)) {\n"
+            "\t\t\tinput_mt_slot(input_dev, events[i].id);\n"
+            "\t\t\tinput_mt_report_slot_state(input_dev, MT_TOOL_FINGER, true);\n"
+            "\n"
+            "#if FTS_REPORT_PRESSURE_EN\n"
+            "\t\t\tinput_report_abs(input_dev, ABS_MT_PRESSURE, events[i].p);\n"
+            "\n"
+            "#endif /*  */\n"
+            "\t\t\tinput_report_abs(input_dev, ABS_MT_TOUCH_MAJOR, events[i].area);\n"
+            "\t\t\tinput_report_abs(input_dev, ABS_MT_POSITION_X, events[i].x);\n"
+            "\t\t\tinput_report_abs(input_dev, ABS_MT_POSITION_Y, events[i].y);",
+            "\tint i = 0;\n"
+            "\tint touch_down_point_cur = 0;\n"
+            "\tint touch_point_pre = ts_data->touch_points;\n"
+            "\tu32 max_touch_num = ts_data->pdata->max_touch_number;\n"
+            "\tbool touch_event_coordinate = false;\n"
+            "\tstruct input_dev *input_dev = ts_data->input_dev;\n"
+            "\tstatic int last_x[FTS_MAX_POINTS_SUPPORT];\n"
+            "\tstatic int last_y[FTS_MAX_POINTS_SUPPORT];\n"
+            "\tfor (i = 0; i < ts_data->touch_event_num; i++) {\n"
+            "\t\tif (fts_input_report_key(ts_data, &events[i]) == 0) {\n"
+            "\t\t\tcontinue;\n"
+            "\t\t}\n"
+            "\t\ttouch_event_coordinate = true;\n"
+            "\t\tif (EVENT_DOWN(events[i].flag)) {\n"
+            "\t\t\tint rep_x = events[i].x;\n"
+            "\t\t\tint rep_y = events[i].y;\n"
+            "\t\t\tif (ts_data->charger_mode &&\n"
+            "\t\t\t    events[i].id < FTS_MAX_POINTS_SUPPORT &&\n"
+            "\t\t\t    (touch_point_pre & (1 << events[i].id))) {\n"
+            "\t\t\t\tint dx = rep_x - last_x[events[i].id];\n"
+            "\t\t\t\tint dy = rep_y - last_y[events[i].id];\n"
+            "\t\t\t\tif (dx >= -3 && dx <= 3 && dy >= -3 && dy <= 3) {\n"
+            "\t\t\t\t\trep_x = last_x[events[i].id];\n"
+            "\t\t\t\t\trep_y = last_y[events[i].id];\n"
+            "\t\t\t\t}\n"
+            "\t\t\t}\n"
+            "\t\t\tif (events[i].id < FTS_MAX_POINTS_SUPPORT) {\n"
+            "\t\t\t\tlast_x[events[i].id] = rep_x;\n"
+            "\t\t\t\tlast_y[events[i].id] = rep_y;\n"
+            "\t\t\t}\n"
+            "\t\t\tinput_mt_slot(input_dev, events[i].id);\n"
+            "\t\t\tinput_mt_report_slot_state(input_dev, MT_TOOL_FINGER, true);\n"
+            "\n"
+            "#if FTS_REPORT_PRESSURE_EN\n"
+            "\t\t\tinput_report_abs(input_dev, ABS_MT_PRESSURE, events[i].p);\n"
+            "\n"
+            "#endif /*  */\n"
+            "\t\t\tinput_report_abs(input_dev, ABS_MT_TOUCH_MAJOR, events[i].area);\n"
+            "\t\t\tinput_report_abs(input_dev, ABS_MT_POSITION_X, rep_x);\n"
+            "\t\t\tinput_report_abs(input_dev, ABS_MT_POSITION_Y, rep_y);",
+            "k6_focaltech_3658u fts_input_report_b charging micro-jitter filter",
+        )
+
+        # 2b. Retry FTS_REG_CHARGER_MODE_EN (0x8B) writes on I2C contention
+        fts = replace_once(
+            fts,
+            "\tret = fts_write_reg(FTS_REG_CHARGER_MODE_EN, charger_mode);\n"
+            "\tif (ret < 0) {\n"
+            "\t\tFTS_ERROR(\"failed to set power supply status:%d\", charger_mode);\n"
+            "\t} else {\n"
+            "\t\tts_data->charger_mode = charger_mode;\n"
+            "\t\tFTS_INFO(\"succes to set power supply status:%d\", charger_mode);\n"
+            "\t}",
+            "\t{\n"
+            "\t\tint retry = 3;\n"
+            "\t\tdo {\n"
+            "\t\t\tret = fts_write_reg(FTS_REG_CHARGER_MODE_EN, charger_mode);\n"
+            "\t\t\tif (ret >= 0)\n"
+            "\t\t\t\tbreak;\n"
+            "\t\t\tmsleep(10);\n"
+            "\t\t} while (retry--);\n"
+            "\t}\n"
+            "\tif (ret < 0) {\n"
+            "\t\tFTS_ERROR(\"failed to set power supply status:%d\", charger_mode);\n"
+            "\t} else {\n"
+            "\t\tts_data->charger_mode = charger_mode;\n"
+            "\t\tFTS_INFO(\"succes to set power supply status:%d\", charger_mode);\n"
+            "\t}",
+            "k6_focaltech_3658u retry charger mode register 0x8B write",
+        )
+
+        # 2c. Queue initial charger sync at probe
+        fts = replace_once(
+            fts,
+            "\tINIT_WORK(&ts_data->power_supply_work, fts_power_supply_work);\n"
+            "\tts_data->power_supply_notifier.notifier_call = fts_power_supply_event;\n"
+            "\tpower_supply_reg_notifier(&ts_data->power_supply_notifier);\n"
+            "\n"
+            "#ifdef FTS_XIAOMI_TOUCHFEATURE",
+            "\tINIT_WORK(&ts_data->power_supply_work, fts_power_supply_work);\n"
+            "\tts_data->power_supply_notifier.notifier_call = fts_power_supply_event;\n"
+            "\tpower_supply_reg_notifier(&ts_data->power_supply_notifier);\n"
+            "\tqueue_work(ts_data->ts_workqueue, &ts_data->power_supply_work);\n"
+            "\n"
+            "#ifdef FTS_XIAOMI_TOUCHFEATURE",
+            "k6_focaltech_3658u probe initial charger sync",
+        )
+
+        # 2d. Reset charger_mode before queueing power_supply_work in fts_ts_resume()
+        fts = replace_once(
+            fts,
+            "\tts_data->poweroff_on_sleep = false;\n"
+            "\tts_data->suspended = false;\n"
+            "\tqueue_work(ts_data->ts_workqueue, &ts_data->power_supply_work);",
+            "\tts_data->poweroff_on_sleep = false;\n"
+            "\tts_data->suspended = false;\n"
+            "\tts_data->charger_mode = false;\n"
+            "\tqueue_work(ts_data->ts_workqueue, &ts_data->power_supply_work);",
+            "k6_focaltech_3658u fts_ts_resume force 0x8B charger mode rewrite",
+        )
+
+        fts_core_path.write_text(fts, encoding="utf-8")
+    else:
+        print("   - k6_focaltech_3658u driver not found; skipping")
 
 
 def main() -> None:

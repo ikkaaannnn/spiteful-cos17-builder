@@ -21,10 +21,10 @@ Repository ini menyiapkan build otomatis via **GitHub Actions (`ubuntu-latest`)*
    - Memakai `split_boot;` + `flash_boot;` + `PATCH_VBMETA_FLAG=auto;` agar ramdisk & fstab ColorOS 17 tidak rusak/tertulis ulang.
    - Default `include_dtbo=false` (mempertahankan `dtbo` bawaan ROM ColorOS 17 untuk mencegah bootloop display/touch driver).
 
-5. **Perbaikan Layar Jitter / Touch Phantom saat Charging**
-   - Menambahkan penanganan `power_supply_changed` otomatis pada driver charger SMB5 saat pengisian daya aktif.
-   - Memperluas deteksi power supply di driver touchscreen (FocalTech, Novatek, Goodix, Synaptics) mencakup seluruh tipe charger (`usb`, `main`, `battery`, `bms`, `charger`) agar mode noise-filtering / charger-mode di IC touch selalu aktif saat kabel dicolokkan.
-   - Menambahkan filter deadzone micro-jitter (ambang batas ≤ 2 piksel) saat charging aktif untuk meredam ripple listrik dari pengisi daya cepat / fast charger tanpa mengganggu sensitivitas gestur atau usapan layar.
+5. **Perbaikan Layar Jitter / Ghost Touch saat Charging (`gt9896` & `k6_focaltech_3658u`)**
+   - **Goodix GT9896 (`gt9896`)**: Mendaftarkan `power_supply` notifier tanpa syarat saat probe (mencegah race condition ketika `battery` psy belum siap saat boot), beralih ke `power_supply_is_system_supplied()` (+ fallback `POWER_SUPPLY_STATUS_CHARGING`/`FULL`), memeriksa status tulis I2C perintah `0x4160` (`0x06`/`0x07`) dengan retry, serta memaksa sinkronisasi ulang mode charger saat layar menyala (`goodix_ts_resume`).
+   - **FocalTech FT3658U (`k6_focaltech_3658u`)**: Menambahkan retry tulis register `FTS_REG_CHARGER_MODE_EN` (`0x8B`), sinkronisasi awal saat probe, dan reset state `charger_mode` sebelum `queue_work` di `fts_ts_resume` agar register `0x8B` selalu ditulis ulang setelah hardware reset.
+   - **Filter Deadzone Micro-Jitter Aktif (≤ 3 px saat Charging)**: Meredam osilasi koordinat jari yang diam akibat ripple pengisi daya cepat pada kedua driver tanpa memengaruhi sentuhan saat tidak sedang charging.
 
 ---
 

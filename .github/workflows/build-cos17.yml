@@ -145,7 +145,7 @@ jobs:
         run: |
           python3 "${GITHUB_WORKSPACE}/scripts/apply_source_patches.py"
           git diff --stat
-          git diff -- drivers/power/supply/ drivers/input/touchscreen/ drivers/block/zram/zram_drv.c kernel/sched/cpufreq_schedutil.c include/linux/sched/cpufreq.h arch/arm64/boot/dts/qcom/sdmmagpie.dtsi arch/arm64/boot/dts/qcom/sdmmagpie-thermal.dtsi include/linux/tick.h kernel/time/tick-internal.h kernel/rcu/tree_plugin.h include/trace/events/sched.h drivers/media/platform/msm/vidc/msm_vidc_debug.c || true
+          git diff -- drivers/power/supply/ drivers/input/touchscreen/ drivers/block/zram/zram_drv.c kernel/sched/cpufreq_schedutil.c include/linux/sched/cpufreq.h arch/arm64/boot/dts/qcom/sdmmagpie.dtsi arch/arm64/boot/dts/qcom/sdmmagpie-gpu.dtsi arch/arm64/boot/dts/qcom/sdmmagpie-thermal.dtsi include/linux/tick.h kernel/time/tick-internal.h kernel/rcu/tree_plugin.h include/trace/events/sched.h drivers/media/platform/msm/vidc/msm_vidc_debug.c || true
           if [ -d KernelSU ]; then git -C KernelSU diff -- kernel/hook/lsm_hooks.c || true; fi
           make O=out sweet_defconfig
           bash "${GITHUB_WORKSPACE}/scripts/apply_cos17_patches.sh"

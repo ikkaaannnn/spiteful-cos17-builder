@@ -136,22 +136,22 @@ def patch_smb5_charging() -> None:
         "smb5-lib force_fast_charge in set_sdp_current",
     )
 
-    # 3. Battery-temperature-gated thermal clamp in smblib_set_prop_system_temp_level (< 39.5C ultra-cool limit)
+    # 3. Battery-temperature-gated thermal clamp in smblib_set_prop_system_temp_level (< 38.5C cool limit)
     smb = replace_once(
         smb,
         "\tchg->system_temp_level = val->intval;\n\n"
         "\tif (!chg->use_bq_pump) {",
         "\tchg->system_temp_level = val->intval;\n"
-        "\tif (batt_temp.intval < 365 && chg->system_temp_level > 2)\n"
+        "\tif (batt_temp.intval < 350 && chg->system_temp_level > 2)\n"
         "\t\tchg->system_temp_level = 2;\n"
-        "\telse if (batt_temp.intval < 380 && chg->system_temp_level > 5)\n"
+        "\telse if (batt_temp.intval < 365 && chg->system_temp_level > 5)\n"
         "\t\tchg->system_temp_level = 5;\n"
-        "\telse if (batt_temp.intval < 395 && chg->system_temp_level > 8)\n"
+        "\telse if (batt_temp.intval < 380 && chg->system_temp_level > 8)\n"
         "\t\tchg->system_temp_level = 8;\n"
-        "\telse if (batt_temp.intval >= 400 && chg->system_temp_level < 12)\n"
+        "\telse if (batt_temp.intval >= 385 && chg->system_temp_level < 12)\n"
         "\t\tchg->system_temp_level = 12;\n\n"
         "\tif (!chg->use_bq_pump) {",
-        "smb5-lib strict <39.5C batt_temp-gated thermal clamp",
+        "smb5-lib cool <38.5C batt_temp-gated thermal clamp",
     )
 
     # 4. /sys/kernel/fast_charge/force_fast_charge sysfs interface
@@ -279,26 +279,48 @@ def patch_ln8000_charger() -> None:
 
 
 def patch_pd_policy_manager() -> None:
-    """Remove 90% CP cutoff and silence 100ms polling dmesg spam in pd_policy_manager."""
+    """Lower JEITA warm threshold to 39.0C (keep >90% CP cutoff) and silence 100ms dmesg spam."""
+    pd_h_path = pathlib.Path("drivers/power/supply/ti/pd_policy_manager.h")
     pd_path = pathlib.Path("drivers/power/supply/ti/pd_policy_manager.c")
-    if not pd_path.is_file():
-        print(f"ERROR: {pd_path} not found", file=sys.stderr)
-        sys.exit(1)
+    for p in (pd_h_path, pd_path):
+        if not p.is_file():
+            print(f"ERROR: {p} not found", file=sys.stderr)
+            sys.exit(1)
+
+    print("-> Patching drivers/power/supply/ti/pd_policy_manager.h...")
+    pd_h = pd_h_path.read_text(encoding="utf-8")
+    pd_h = replace_once(
+        pd_h,
+        "#ifdef CONFIG_K6_CHARGE\n"
+        "#define JEITA_WARM_THR\t\t\t480\n"
+        "#define JEITA_COOL_THR\t\t\t100\n"
+        "#define JEITA_BYPASS_WARM_THR\t\t480\n"
+        "#define JEITA_BYPASS_COOL_THR\t\t100\n"
+        "#else\n"
+        "#define JEITA_WARM_THR\t\t\t480\n"
+        "#define JEITA_COOL_THR\t\t\t100\n"
+        "#define JEITA_BYPASS_WARM_THR\t\t480\n"
+        "#define JEITA_BYPASS_COOL_THR\t\t100\n"
+        "#endif",
+        "#ifdef CONFIG_K6_CHARGE\n"
+        "#define JEITA_WARM_THR\t\t\t390\n"
+        "#define JEITA_COOL_THR\t\t\t100\n"
+        "#define JEITA_BYPASS_WARM_THR\t\t390\n"
+        "#define JEITA_BYPASS_COOL_THR\t\t100\n"
+        "#else\n"
+        "#define JEITA_WARM_THR\t\t\t390\n"
+        "#define JEITA_COOL_THR\t\t\t100\n"
+        "#define JEITA_BYPASS_WARM_THR\t\t390\n"
+        "#define JEITA_BYPASS_COOL_THR\t\t100\n"
+        "#endif",
+        "pd_policy_manager.h lower JEITA warm threshold to 39.0C",
+    )
+    pd_h_path.write_text(pd_h, encoding="utf-8")
 
     print("-> Patching drivers/power/supply/ti/pd_policy_manager.c...")
     pd = pd_path.read_text(encoding="utf-8")
 
-    # 1. Remove early capacity > 90 cutoff (match voltage-based CV taper)
-    pd = replace_once(
-        pd,
-        '\t\t} else if (pdpm->cp.vbat_volt > pm_config.bat_volt_lp_lmt - 50 || capacity > 90) {\n'
-        '\t\t\tpr_info("batt_volt %d or capacity is too high for cp, charging with switch charger\\n",',
-        '\t\t} else if (pdpm->cp.vbat_volt > pm_config.bat_volt_lp_lmt - 50) {\n'
-        '\t\t\tpr_info("batt_volt %d is too high for cp, charging with switch charger\\n",',
-        "pd_policy_manager remove capacity > 90 cutoff",
-    )
-
-    # 2. Demote high-frequency 100ms polling pr_info logs to pr_debug
+    # Demote high-frequency 100ms polling pr_info logs to pr_debug
     spam_replacements = [
         (
             '\tpr_info("battery capacity is : %d\\n", pval.intval);',
@@ -352,12 +374,13 @@ def patch_pd_policy_manager() -> None:
 
 
 def patch_thermal_sched_cooling() -> None:
-    """Fix double schedutil boost, sluggish step-down, and high thermal trip points."""
+    """Fix double schedutil boost, sluggish step-down, GPU slumber, and thermal trip points."""
     su_path = pathlib.Path("kernel/sched/cpufreq_schedutil.c")
     cpufreq_h_path = pathlib.Path("include/linux/sched/cpufreq.h")
     dts_path = pathlib.Path("arch/arm64/boot/dts/qcom/sdmmagpie.dtsi")
+    gpu_dts_path = pathlib.Path("arch/arm64/boot/dts/qcom/sdmmagpie-gpu.dtsi")
     th_dts_path = pathlib.Path("arch/arm64/boot/dts/qcom/sdmmagpie-thermal.dtsi")
-    for p in (su_path, cpufreq_h_path, dts_path, th_dts_path):
+    for p in (su_path, cpufreq_h_path, dts_path, gpu_dts_path, th_dts_path):
         if not p.is_file():
             print(f"ERROR: {p} not found", file=sys.stderr)
             sys.exit(1)
@@ -397,16 +420,18 @@ def patch_thermal_sched_cooling() -> None:
     su = replace_once(
         su,
         "\ttunables->rate_limit_us = 2000;",
-        "\ttunables->rate_limit_us = 4000;",
-        "schedutil rate_limit_us 4000",
+        "\ttunables->rate_limit_us = 8000;",
+        "schedutil rate_limit_us 8000",
     )
-    su = replace_optional(
+    su = replace_once(
         su,
-        "\ttunables->response_time_ms = cpumask_test_cpu(policy->cpu, cpu_lp_mask) ?\n"
-        "\t\tsugov_calc_freq_response_ms(sg_policy) :\n"
-        "\t\tmin_t(u64, 42, sugov_calc_freq_response_ms(sg_policy));",
-        "\ttunables->response_time_ms = sugov_calc_freq_response_ms(sg_policy);",
-        "schedutil native Big-cluster response_time_ms",
+        "\tif (sg_cpu->iowait_boost) {\n"
+        "\t\tsg_cpu->iowait_boost =\n"
+        "\t\t\tmin_t(unsigned int, sg_cpu->iowait_boost << 1, SCHED_CAPACITY_SCALE);",
+        "\tif (sg_cpu->iowait_boost) {\n"
+        "\t\tsg_cpu->iowait_boost =\n"
+        "\t\t\tmin_t(unsigned int, sg_cpu->iowait_boost << 1, SCHED_CAPACITY_SCALE >> 1);",
+        "schedutil cap iowait_boost ceiling to 50%",
     )
     su_path.write_text(su, encoding="utf-8")
 
@@ -422,19 +447,17 @@ def patch_thermal_sched_cooling() -> None:
         "\t\t\t\t1804800\t148",
         "sdmmagpie.dtsi stock Little-cluster EAS energy model",
     )
-    dts = replace_optional(
-        dts,
-        "qcom,input-boost-freq = <0 1324800 6 1804800>;",
-        "qcom,input-boost-freq = <0 1324800 6 1171200>;",
-        "sdmmagpie.dtsi cap Big-core touch boost to 1.17GHz",
-    )
-    dts = replace_optional(
-        dts,
-        "qcom,input-boost-ms = <80>;",
-        "qcom,input-boost-ms = <20>;",
-        "sdmmagpie.dtsi shorten touch boost duration to 20ms",
-    )
     dts_path.write_text(dts, encoding="utf-8")
+
+    print("-> Patching arch/arm64/boot/dts/qcom/sdmmagpie-gpu.dtsi...")
+    gpu_dts = gpu_dts_path.read_text(encoding="utf-8")
+    gpu_dts = replace_once(
+        gpu_dts,
+        "\tqcom,idle-timeout = <64>;",
+        "\tqcom,idle-timeout = <32>;",
+        "sdmmagpie-gpu.dtsi idle-timeout 32ms",
+    )
+    gpu_dts_path.write_text(gpu_dts, encoding="utf-8")
 
     print("-> Patching arch/arm64/boot/dts/qcom/sdmmagpie-thermal.dtsi...")
     th = th_dts_path.read_text(encoding="utf-8")
@@ -444,9 +467,9 @@ def patch_thermal_sched_cooling() -> None:
         "\t\t\t\ttemperature = <95000>;\n"
         "\t\t\t\thysteresis = <0>;",
         "\t\t\tgpu_trip: gpu-trip {\n"
-        "\t\t\t\ttemperature = <80000>;\n"
-        "\t\t\t\thysteresis = <4000>;",
-        "sdmmagpie-thermal.dtsi gpu_trip 80C",
+        "\t\t\t\ttemperature = <70000>;\n"
+        "\t\t\t\thysteresis = <5000>;",
+        "sdmmagpie-thermal.dtsi gpu_trip 70C",
     )
     cpu_step_nodes = [
         ("cpu0_config", "cpu0-config"),
@@ -467,16 +490,32 @@ def patch_thermal_sched_cooling() -> None:
             "\t\t\t\ttemperature = <110000>;\n"
             "\t\t\t\thysteresis = <10000>;",
             f"\t\t\t{label}: {node} {{\n"
-            "\t\t\t\ttemperature = <75000>;\n"
+            "\t\t\t\ttemperature = <68000>;\n"
             "\t\t\t\thysteresis = <5000>;",
-            f"sdmmagpie-thermal.dtsi {label} 75C",
+            f"sdmmagpie-thermal.dtsi {label} 68C",
         )
     skin_trips = [
-        ("gold_trip", "gold-trip", 50000, 0, 39000, 2000),
-        ("skin_gpu_trip", "skin-gpu-trip", 52000, 4000, 40000, 2000),
-        ("silver_trip", "silver-trip", 54000, 0, 41000, 2000),
+        ("gold_trip", "gold-trip", 50000, 0, 37000, 2000),
+        ("skin_gpu_trip", "skin-gpu-trip", 52000, 4000, 38000, 2000),
+        ("silver_trip", "silver-trip", 54000, 0, 39000, 2000),
     ]
     for label, node, old_t, old_h, new_t, new_h in skin_trips:
+        th = replace_once(
+            th,
+            f"\t\t\t{label}: {node} {{\n"
+            f"\t\t\t\ttemperature = <{old_t}>;\n"
+            f"\t\t\t\thysteresis = <{old_h}>;",
+            f"\t\t\t{label}: {node} {{\n"
+            f"\t\t\t\ttemperature = <{new_t}>;\n"
+            f"\t\t\t\thysteresis = <{new_h}>;",
+            f"sdmmagpie-thermal.dtsi {label} {new_t // 1000}C",
+        )
+    batt_trips = [
+        ("batt_trip0", "batt-trip0", 43000, 4000, 38000, 2000),
+        ("batt_trip1", "batt-trip1", 45000, 2000, 40000, 2000),
+        ("batt_trip2", "batt-trip2", 47000, 2000, 42000, 2000),
+    ]
+    for label, node, old_t, old_h, new_t, new_h in batt_trips:
         th = replace_once(
             th,
             f"\t\t\t{label}: {node} {{\n"
@@ -1184,11 +1223,47 @@ def patch_touchscreen_charger_jitter() -> None:
         print("   - k6_focaltech_3658u driver not found; skipping")
 
 
+def patch_step_chg_jeita() -> None:
+    """Enforce progressive kernel-level cool-charging FCC cap in step-chg-jeita.c."""
+    step_path = pathlib.Path("drivers/power/supply/qcom/step-chg-jeita.c")
+    if not step_path.is_file():
+        print(f"ERROR: {step_path} not found", file=sys.stderr)
+        sys.exit(1)
+
+    print("-> Patching drivers/power/supply/qcom/step-chg-jeita.c...")
+    step = step_path.read_text(encoding="utf-8")
+    step = replace_once(
+        step,
+        "\tif (rc < 0)\n"
+        "\t\tfcc_ua = 0;\n"
+        "\n"
+        "\tif (!chip->fcc_votable)",
+        "\tif (rc < 0)\n"
+        "\t\tfcc_ua = 0;\n"
+        "\n"
+        "\tif (fcc_ua > 0) {\n"
+        "\t\tif (temp >= 400 && fcc_ua > 1500000)\n"
+        "\t\t\tfcc_ua = 1500000;\n"
+        "\t\telse if (temp >= 385 && fcc_ua > 2200000)\n"
+        "\t\t\tfcc_ua = 2200000;\n"
+        "\t\telse if (temp >= 370 && fcc_ua > 3000000)\n"
+        "\t\t\tfcc_ua = 3000000;\n"
+        "\t\telse if (temp >= 355 && fcc_ua > 4000000)\n"
+        "\t\t\tfcc_ua = 4000000;\n"
+        "\t}\n"
+        "\n"
+        "\tif (!chip->fcc_votable)",
+        "step-chg-jeita progressive cool-charging FCC cap",
+    )
+    step_path.write_text(step, encoding="utf-8")
+
+
 def main() -> None:
     print("==> Applying upstream kernel source patches...")
     patch_zram_sysctl()
     patch_bakasu_key_permission()
     patch_smb5_charging()
+    patch_step_chg_jeita()
     patch_ln8000_charger()
     patch_pd_policy_manager()
     patch_thermal_sched_cooling()

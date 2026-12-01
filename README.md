@@ -26,6 +26,14 @@ Repository ini menyiapkan build otomatis via **GitHub Actions (`ubuntu-latest`)*
    - **FocalTech FT3658U (`k6_focaltech_3658u`)**: Menambahkan retry tulis register `FTS_REG_CHARGER_MODE_EN` (`0x8B`), sinkronisasi awal saat probe, dan reset state `charger_mode` sebelum `queue_work` di `fts_ts_resume` agar register `0x8B` selalu ditulis ulang setelah hardware reset.
    - **Filter Deadzone Micro-Jitter Aktif (≤ 3 px saat Charging)**: Meredam osilasi koordinat jari yang diam akibat ripple pengisi daya cepat pada kedua driver tanpa memengaruhi sentuhan saat tidak sedang charging.
 
+6. **Kontrol Suhu & Anti-Overheat (`schedutil`, GPU, Thermal DTS, Devfreq, SMB5)**
+   - **Scheduler & Devfreq**: Membuang margin ganda `1.25x` di `map_util_freq`, menaikkan `schedutil` `rate_limit_us` ke `8000` µs, membatasi plafon `iowait_boost` maksimal `50%`, menonaktifkan `CONFIG_DEVFREQ_BOOST` (menghindari lonjakan DDR/LLCC saat sentuhan), serta membatasi cpuset background (`CPUSET_BG` / `CPUSET_SYSTEM_BG`) ke core hemat daya `2-3`.
+   - **GPU & Thermal Trip Points**: Mempercepat `qcom,idle-timeout` Adreno 618 dari `64` ms menjadi `32` ms, menurunkan trip suhu CPU ke `68°C`, GPU ke `70°C`, skin (`gold`/`skin_gpu`/`silver`) ke `37°C`/`38°C`/`39°C`, serta `batt_trip0..2` ke `38°C`/`40°C`/`42°C`.
+   - **Thermal Clamp & Kontrol Suhu Charging (`smb5-lib.c`, `step-chg-jeita.c`, `pd_policy_manager`)**:
+     - Memperketat batas level termal berbasis suhu baterai di `smb5-lib.c` agar pengisian daya mulai di-clamp lebih awal di bawah `38.5°C`.
+     - Menurunkan ambang batas panas charge pump 33W (`JEITA_WARM_THR` / `JEITA_BYPASS_WARM_THR`) dari `48.0°C` menjadi `39.0°C` (aktif kembali di `37.0°C`) dan mempertahankan batas handoff `capacity > 90%` di `pd_policy_manager`.
+     - Menambahkan pembatasan arus pengisian bertahap di tingkat kernel pada `step-chg-jeita.c` (`>= 35.5°C` maks `4.0 A`, `>= 37.0°C` maks `3.0 A`, `>= 38.5°C` maks `2.2 A`, `>= 40.0°C` maks `1.5 A`) tanpa bergantung pada daemon thermal userspace.
+
 ---
 
 ## Cara Push ke GitHub & Menjalankan Build

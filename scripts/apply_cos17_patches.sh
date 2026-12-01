@@ -41,8 +41,9 @@ scripts/config --file "${CFG}" \
   --enable RCU_FAST_NO_HZ \
   --set-str CPUSET_FG "0-5" \
   --set-str CPUSET_FOREGROUND_WINDOW "0-5" \
-  --set-str CPUSET_BG "0-3" \
-  --set-str CPUSET_SYSTEM_BG "0-3" \
+  --set-str CPUSET_BG "2-3" \
+  --set-str CPUSET_SYSTEM_BG "2-3" \
+  --disable DEVFREQ_BOOST \
   --disable SCHED_AUTOGROUP \
   --enable MQ_IOSCHED_DEADLINE \
   --enable MQ_IOSCHED_KYBER \
@@ -182,8 +183,9 @@ assert_cfg "CONFIG_RCU_NOCB_CPU=y"
 assert_cfg "CONFIG_RCU_FAST_NO_HZ=y"
 assert_cfg 'CONFIG_CPUSET_FG="0-5"'
 assert_cfg 'CONFIG_CPUSET_FOREGROUND_WINDOW="0-5"'
-assert_cfg 'CONFIG_CPUSET_BG="0-3"'
-assert_cfg 'CONFIG_CPUSET_SYSTEM_BG="0-3"'
+assert_cfg 'CONFIG_CPUSET_BG="2-3"'
+assert_cfg 'CONFIG_CPUSET_SYSTEM_BG="2-3"'
+assert_disabled "CONFIG_DEVFREQ_BOOST"
 assert_disabled "CONFIG_SCHED_AUTOGROUP"
 assert_cfg "CONFIG_MQ_IOSCHED_DEADLINE=y"
 assert_cfg "CONFIG_MQ_IOSCHED_KYBER=y"

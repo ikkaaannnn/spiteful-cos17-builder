@@ -136,22 +136,22 @@ def patch_smb5_charging() -> None:
         "smb5-lib force_fast_charge in set_sdp_current",
     )
 
-    # 3. Battery-temperature-gated thermal clamp in smblib_set_prop_system_temp_level (< 38.5C cool limit)
+    # 3. Battery-temperature-gated thermal clamp in smblib_set_prop_system_temp_level (< 44.5C fast-charge friendly limit)
     smb = replace_once(
         smb,
         "\tchg->system_temp_level = val->intval;\n\n"
         "\tif (!chg->use_bq_pump) {",
         "\tchg->system_temp_level = val->intval;\n"
-        "\tif (batt_temp.intval < 350 && chg->system_temp_level > 2)\n"
+        "\tif (batt_temp.intval < 395 && chg->system_temp_level > 2)\n"
         "\t\tchg->system_temp_level = 2;\n"
-        "\telse if (batt_temp.intval < 365 && chg->system_temp_level > 5)\n"
-        "\t\tchg->system_temp_level = 5;\n"
-        "\telse if (batt_temp.intval < 380 && chg->system_temp_level > 8)\n"
-        "\t\tchg->system_temp_level = 8;\n"
-        "\telse if (batt_temp.intval >= 385 && chg->system_temp_level < 12)\n"
-        "\t\tchg->system_temp_level = 12;\n\n"
+        "\telse if (batt_temp.intval < 415 && chg->system_temp_level > 4)\n"
+        "\t\tchg->system_temp_level = 4;\n"
+        "\telse if (batt_temp.intval < 430 && chg->system_temp_level > 6)\n"
+        "\t\tchg->system_temp_level = 6;\n"
+        "\telse if (batt_temp.intval >= 445 && chg->system_temp_level < 10)\n"
+        "\t\tchg->system_temp_level = 10;\n\n"
         "\tif (!chg->use_bq_pump) {",
-        "smb5-lib cool <38.5C batt_temp-gated thermal clamp",
+        "smb5-lib balanced <44.5C batt_temp-gated thermal clamp",
     )
 
     # 3b. Sync BQ_INPUT_SUSPEND with CHG_DISABLE so LN8000 33W charge pump stops on bypass/limit/smart-pause
@@ -292,12 +292,10 @@ def patch_smb5_charging() -> None:
             '\t\tstruct votable *fcc = find_votable("FCC");\n\n'
             "\t\toplus_cool_down = val;\n"
             "\t\tif (fcc) {\n"
-            "\t\t\tif (val == 0) {\n"
+            "\t\t\tif (val <= 10) {\n"
             '\t\t\t\tvote(fcc, "OPLUS_COOLDOWN_VOTER", false, 0);\n'
             "\t\t\t} else {\n"
-            "\t\t\t\tint ua = val <= 2 ? 2500000 :\n"
-            "\t\t\t\t\t val <= 4 ? 2000000 :\n"
-            "\t\t\t\t\t val <= 6 ? 1500000 : 1000000;\n"
+            "\t\t\t\tint ua = val <= 20 ? 3000000 : 2000000;\n"
             '\t\t\t\tvote(fcc, "OPLUS_COOLDOWN_VOTER", true, ua);\n'
             "\t\t\t}\n"
             "\t\t}\n"
@@ -458,7 +456,7 @@ def patch_ln8000_charger() -> None:
 
 
 def patch_pd_policy_manager() -> None:
-    """Lower JEITA warm threshold to 39.0C (keep >90% CP cutoff) and silence 100ms dmesg spam."""
+    """Lower JEITA warm threshold to 44.0C (keep >90% CP cutoff) and silence 100ms dmesg spam."""
     pd_h_path = pathlib.Path("drivers/power/supply/ti/pd_policy_manager.h")
     pd_path = pathlib.Path("drivers/power/supply/ti/pd_policy_manager.c")
     for p in (pd_h_path, pd_path):
@@ -482,17 +480,17 @@ def patch_pd_policy_manager() -> None:
         "#define JEITA_BYPASS_COOL_THR\t\t100\n"
         "#endif",
         "#ifdef CONFIG_K6_CHARGE\n"
-        "#define JEITA_WARM_THR\t\t\t390\n"
+        "#define JEITA_WARM_THR\t\t\t440\n"
         "#define JEITA_COOL_THR\t\t\t100\n"
-        "#define JEITA_BYPASS_WARM_THR\t\t390\n"
+        "#define JEITA_BYPASS_WARM_THR\t\t440\n"
         "#define JEITA_BYPASS_COOL_THR\t\t100\n"
         "#else\n"
-        "#define JEITA_WARM_THR\t\t\t390\n"
+        "#define JEITA_WARM_THR\t\t\t440\n"
         "#define JEITA_COOL_THR\t\t\t100\n"
-        "#define JEITA_BYPASS_WARM_THR\t\t390\n"
+        "#define JEITA_BYPASS_WARM_THR\t\t440\n"
         "#define JEITA_BYPASS_COOL_THR\t\t100\n"
         "#endif",
-        "pd_policy_manager.h lower JEITA warm threshold to 39.0C",
+        "pd_policy_manager.h lower JEITA warm threshold to 44.0C",
     )
     pd_h_path.write_text(pd_h, encoding="utf-8")
 
@@ -1488,7 +1486,7 @@ def patch_step_chg_jeita() -> None:
         "step-chg-jeita OVERCHARGE_VOTER and charge_limit param",
     )
 
-    # 2. Progressive cool-charging FCC cap in handle_jeita()
+    # 2. Progressive cool-charging FCC cap in handle_jeita() (full 33W up to 41.0C)
     step = replace_once(
         step,
         "\tif (rc < 0)\n"
@@ -1499,27 +1497,27 @@ def patch_step_chg_jeita() -> None:
         "\t\tfcc_ua = 0;\n"
         "\n"
         "\tif (fcc_ua > 0) {\n"
-        "\t\tif (temp >= 400 && fcc_ua > 1500000)\n"
-        "\t\t\tfcc_ua = 1500000;\n"
-        "\t\telse if (temp >= 385 && fcc_ua > 2200000)\n"
-        "\t\t\tfcc_ua = 2200000;\n"
-        "\t\telse if (temp >= 370 && fcc_ua > 3000000)\n"
-        "\t\t\tfcc_ua = 3000000;\n"
-        "\t\telse if (temp >= 355 && fcc_ua > 4000000)\n"
-        "\t\t\tfcc_ua = 4000000;\n"
+        "\t\tif (temp >= 455 && fcc_ua > 1800000)\n"
+        "\t\t\tfcc_ua = 1800000;\n"
+        "\t\telse if (temp >= 440 && fcc_ua > 2500000)\n"
+        "\t\t\tfcc_ua = 2500000;\n"
+        "\t\telse if (temp >= 425 && fcc_ua > 3500000)\n"
+        "\t\t\tfcc_ua = 3500000;\n"
+        "\t\telse if (temp >= 410 && fcc_ua > 4500000)\n"
+        "\t\t\tfcc_ua = 4500000;\n"
         "\t}\n"
         "\n"
         "\tif (!chip->fcc_votable)",
         "step-chg-jeita progressive cool-charging FCC cap",
     )
 
-    # 3. Warm float-voltage derating (<=4.35V >=38.5C) and 4.45V ceiling
+    # 3. Warm float-voltage derating (<=4.35V >=44.5C) and 4.45V ceiling
     step = replace_once(
         step,
         "set_jeita_fv:\n"
         "\tvote(chip->fv_votable, JEITA_VOTER, fv_uv ? true : false, fv_uv);",
         "set_jeita_fv:\n"
-        "\tif (temp >= 385 && (fv_uv == 0 || fv_uv > 4350000))\n"
+        "\tif (temp >= 445 && (fv_uv == 0 || fv_uv > 4350000))\n"
         "\t\tfv_uv = 4350000;\n"
         "\telse if (fv_uv > 4450000)\n"
         "\t\tfv_uv = 4450000;\n"

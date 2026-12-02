@@ -8,7 +8,7 @@ import sys
 
 def replace_once(text: str, old: str, new: str, label: str) -> str:
     """Replace `old` with `new` once, skipping if `new` is already present."""
-    if old not in text and new in text:
+    if new in text:
         print(f"   - {label}: already patched; skipping")
         return text
     count = text.count(old)
@@ -24,11 +24,11 @@ def replace_once(text: str, old: str, new: str, label: str) -> str:
 
 def replace_optional(text: str, old: str, new: str, label: str) -> str:
     """Replace `old` with `new` if `old` is present, skipping gracefully if not found."""
+    if new in text:
+        print(f"   - {label}: already patched; skipping")
+        return text
     if old not in text:
-        if new in text:
-            print(f"   - {label}: already patched; skipping")
-        else:
-            print(f"   - {label}: target pattern not present in source; skipping")
+        print(f"   - {label}: target pattern not present in source; skipping")
         return text
     count = text.count(old)
     if count == 1:
@@ -136,22 +136,32 @@ def patch_smb5_charging() -> None:
         "smb5-lib force_fast_charge in set_sdp_current",
     )
 
-    # 3. Battery-temperature-gated thermal clamp in smblib_set_prop_system_temp_level (< 44.5C fast-charge friendly limit)
+    # 3. Battery-temperature-gated thermal clamp in smblib_set_prop_system_temp_level
+    # Keeps full fast charge below 39.0C while smoothly clamping >=40.5C so gaming/casting stays cool.
     smb = replace_once(
         smb,
         "\tchg->system_temp_level = val->intval;\n\n"
         "\tif (!chg->use_bq_pump) {",
         "\tchg->system_temp_level = val->intval;\n"
-        "\tif (batt_temp.intval < 395 && chg->system_temp_level > 2)\n"
+        "\tif (batt_temp.intval < 390 && chg->system_temp_level > 2) {\n"
         "\t\tchg->system_temp_level = 2;\n"
-        "\telse if (batt_temp.intval < 415 && chg->system_temp_level > 4)\n"
-        "\t\tchg->system_temp_level = 4;\n"
-        "\telse if (batt_temp.intval < 430 && chg->system_temp_level > 6)\n"
-        "\t\tchg->system_temp_level = 6;\n"
-        "\telse if (batt_temp.intval >= 445 && chg->system_temp_level < 10)\n"
-        "\t\tchg->system_temp_level = 10;\n\n"
+        "\t} else if (batt_temp.intval < 405 && chg->system_temp_level > 5) {\n"
+        "\t\tchg->system_temp_level = 5;\n"
+        "\t} else if (batt_temp.intval >= 435) {\n"
+        "\t\tint min_lvl = chg->thermal_levels > 1 ? chg->thermal_levels - 1 : 0;\n"
+        "\t\tif (chg->system_temp_level < min_lvl)\n"
+        "\t\t\tchg->system_temp_level = min_lvl;\n"
+        "\t} else if (batt_temp.intval >= 420) {\n"
+        "\t\tint min_lvl = min(13, chg->thermal_levels - 1);\n"
+        "\t\tif (chg->system_temp_level < min_lvl)\n"
+        "\t\t\tchg->system_temp_level = min_lvl;\n"
+        "\t} else if (batt_temp.intval >= 405) {\n"
+        "\t\tint min_lvl = min(10, chg->thermal_levels - 1);\n"
+        "\t\tif (chg->system_temp_level < min_lvl)\n"
+        "\t\t\tchg->system_temp_level = min_lvl;\n"
+        "\t}\n\n"
         "\tif (!chg->use_bq_pump) {",
-        "smb5-lib balanced <44.5C batt_temp-gated thermal clamp",
+        "smb5-lib balanced warm <43.5C batt_temp-gated thermal clamp",
     )
 
     # 3b. Sync BQ_INPUT_SUSPEND with CHG_DISABLE so LN8000 33W charge pump stops on bypass/limit/smart-pause
@@ -669,6 +679,14 @@ def patch_thermal_sched_cooling() -> None:
         "\t\t\tmin_t(unsigned int, sg_cpu->iowait_boost << 1, (SCHED_CAPACITY_SCALE * 3) >> 3);",
         "schedutil cap iowait_boost ceiling to 37.5%",
     )
+    su = replace_once(
+        su,
+        "\t\ttunables->response_time_ms = sugov_calc_freq_response_ms(policy);\n"
+        "\t\tsugov_update_big_cluster_response_time(tunables->response_time_ms);",
+        "\t\ttunables->response_time_ms = (sugov_calc_freq_response_ms(policy) * 5) >> 2;\n"
+        "\t\tsugov_update_big_cluster_response_time(tunables->response_time_ms);",
+        "schedutil 1.25x calmer Little/Big response_time_ms",
+    )
     su_path.write_text(su, encoding="utf-8")
 
     print("-> Patching arch/arm64/boot/dts/qcom/sdmmagpie.dtsi...")
@@ -679,9 +697,9 @@ def patch_thermal_sched_cooling() -> None:
         "\t\t\t\t1708800\t145\n"
         "\t\t\t\t1804800\t175",
         "\t\t\t\t1612800\t120\n"
-        "\t\t\t\t1708800\t130\n"
-        "\t\t\t\t1804800\t148",
-        "sdmmagpie.dtsi stock Little-cluster EAS energy model",
+        "\t\t\t\t1708800\t155\n"
+        "\t\t\t\t1804800\t190",
+        "sdmmagpie.dtsi raise Little peak-OPP EAS cost to curb 1.8GHz camping",
     )
     dts_path.write_text(dts, encoding="utf-8")
 
@@ -697,38 +715,164 @@ def patch_thermal_sched_cooling() -> None:
 
     print("-> Patching arch/arm64/boot/dts/qcom/sdmmagpie-thermal.dtsi...")
     th = th_dts_path.read_text(encoding="utf-8")
+    # quiet-therm-step is disabled on sweet dtbo, so tune active gpuss-max-step,
+    # cpu-0-max-step, cpu-1-max-step, and per-core step zones with real
+    # progressive step_wise frequency caps (< THERMAL_MAX_LIMIT so cpu_cooling
+    # invokes lmh_set_max_limit instead of early-return core isolation).
     th = replace_once(
         th,
+        "\tgpuss-max-step {\n"
+        "\t\tpolling-delay-passive = <10>;\n"
+        "\t\tpolling-delay = <100>;\n"
+        "\t\tthermal-governor = \"step_wise\";\n"
+        "\t\twake-capable-sensor;\n"
+        "\t\ttrips {\n"
         "\t\t\tgpu_trip: gpu-trip {\n"
         "\t\t\t\ttemperature = <95000>;\n"
-        "\t\t\t\thysteresis = <0>;",
+        "\t\t\t\thysteresis = <0>;\n"
+        "\t\t\t\ttype = \"passive\";\n"
+        "\t\t\t};\n"
+        "\t\t};\n"
+        "\t\tcooling-maps {\n"
+        "\t\t\tgpu_cdev {\n"
+        "\t\t\t\ttrip = <&gpu_trip>;\n"
+        "\t\t\t\tcooling-device = <&msm_gpu THERMAL_NO_LIMIT\n"
+        "\t\t\t\t\t\t\tTHERMAL_NO_LIMIT>;\n"
+        "\t\t\t};\n"
+        "\t\t};\n"
+        "\t};",
+        "\tgpuss-max-step {\n"
+        "\t\tpolling-delay-passive = <250>;\n"
+        "\t\tpolling-delay = <1000>;\n"
+        "\t\tthermal-governor = \"step_wise\";\n"
+        "\t\twake-capable-sensor;\n"
+        "\t\ttrips {\n"
         "\t\t\tgpu_trip: gpu-trip {\n"
-        "\t\t\t\ttemperature = <78000>;\n"
-        "\t\t\t\thysteresis = <5000>;",
-        "sdmmagpie-thermal.dtsi gpu_trip 78C",
+        "\t\t\t\ttemperature = <58000>;\n"
+        "\t\t\t\thysteresis = <3000>;\n"
+        "\t\t\t\ttype = \"passive\";\n"
+        "\t\t\t};\n"
+        "\t\t};\n"
+        "\t\tcooling-maps {\n"
+        "\t\t\tgpu_cdev {\n"
+        "\t\t\t\ttrip = <&gpu_trip>;\n"
+        "\t\t\t\tcooling-device = <&msm_gpu THERMAL_NO_LIMIT\n"
+        "\t\t\t\t\t\t\t(THERMAL_MAX_LIMIT - 1)>;\n"
+        "\t\t\t};\n"
+        "\t\t};\n"
+        "\t};",
+        "sdmmagpie-thermal.dtsi gpuss-max-step progressive 58C cooling",
+    )
+    th = replace_once(
+        th,
+        "\tcpu-0-max-step {\n"
+        "\t\tpolling-delay-passive = <0>;\n"
+        "\t\tpolling-delay = <0>;\n"
+        "\t\tthermal-governor = \"step_wise\";\n"
+        "\t\twake-capable-sensor;\n"
+        "\t\ttrips {\n"
+        "\t\t\tsilver-trip {\n"
+        "\t\t\t\ttemperature = <120000>;\n"
+        "\t\t\t\thysteresis = <0>;\n"
+        "\t\t\t\ttype = \"passive\";\n"
+        "\t\t\t};\n"
+        "\t\t};\n"
+        "\t};\n\n"
+        "\tcpu-1-max-step {\n"
+        "\t\tpolling-delay-passive = <0>;\n"
+        "\t\tpolling-delay = <0>;\n"
+        "\t\tthermal-governor = \"step_wise\";\n"
+        "\t\twake-capable-sensor;\n"
+        "\t\ttrips {\n"
+        "\t\t\tgold-trip {\n"
+        "\t\t\t\ttemperature = <120000>;\n"
+        "\t\t\t\thysteresis = <0>;\n"
+        "\t\t\t\ttype = \"passive\";\n"
+        "\t\t\t};\n"
+        "\t\t};\n"
+        "\t};",
+        "\tcpu-0-max-step {\n"
+        "\t\tpolling-delay-passive = <250>;\n"
+        "\t\tpolling-delay = <1000>;\n"
+        "\t\tthermal-governor = \"step_wise\";\n"
+        "\t\twake-capable-sensor;\n"
+        "\t\ttrips {\n"
+        "\t\t\tcpu0_max_trip: silver-trip {\n"
+        "\t\t\t\ttemperature = <64000>;\n"
+        "\t\t\t\thysteresis = <3000>;\n"
+        "\t\t\t\ttype = \"passive\";\n"
+        "\t\t\t};\n"
+        "\t\t};\n"
+        "\t\tcooling-maps {\n"
+        "\t\t\tcpu0_max_cdev {\n"
+        "\t\t\t\ttrip = <&cpu0_max_trip>;\n"
+        "\t\t\t\tcooling-device = <&CPU0 THERMAL_NO_LIMIT\n"
+        "\t\t\t\t\t\t\t(THERMAL_MAX_LIMIT - 2)>;\n"
+        "\t\t\t};\n"
+        "\t\t};\n"
+        "\t};\n\n"
+        "\tcpu-1-max-step {\n"
+        "\t\tpolling-delay-passive = <250>;\n"
+        "\t\tpolling-delay = <1000>;\n"
+        "\t\tthermal-governor = \"step_wise\";\n"
+        "\t\twake-capable-sensor;\n"
+        "\t\ttrips {\n"
+        "\t\t\tcpu1_max_trip: gold-trip {\n"
+        "\t\t\t\ttemperature = <64000>;\n"
+        "\t\t\t\thysteresis = <3000>;\n"
+        "\t\t\t\ttype = \"passive\";\n"
+        "\t\t\t};\n"
+        "\t\t};\n"
+        "\t\tcooling-maps {\n"
+        "\t\t\tcpu6_max_cdev {\n"
+        "\t\t\t\ttrip = <&cpu1_max_trip>;\n"
+        "\t\t\t\tcooling-device = <&CPU6 THERMAL_NO_LIMIT\n"
+        "\t\t\t\t\t\t\t(THERMAL_MAX_LIMIT - 3)>;\n"
+        "\t\t\t};\n"
+        "\t\t};\n"
+        "\t};",
+        "sdmmagpie-thermal.dtsi cpu-0/1-max-step progressive 64C LMH-DCVS cooling",
     )
     cpu_step_nodes = [
-        ("cpu0_config", "cpu0-config"),
-        ("cpu1_config", "cpu1-config"),
-        ("cpu2_config", "cpu2-config"),
-        ("cpu3_config", "cpu3-config"),
-        ("cpu4_config", "cpu4-config"),
-        ("cpu5_config", "cpu5-config"),
-        ("cpu6_0_config", "cpu6-0-config"),
-        ("cpu6_1_config", "cpu6-1-config"),
-        ("cpu7_0_config", "cpu7-0-config"),
-        ("cpu7_1_config", "cpu7-1-config"),
+        ("cpu0_config", "cpu0-config", "CPU0"),
+        ("cpu1_config", "cpu1-config", "CPU1"),
+        ("cpu2_config", "cpu2-config", "CPU2"),
+        ("cpu3_config", "cpu3-config", "CPU3"),
+        ("cpu4_config", "cpu4-config", "CPU4"),
+        ("cpu5_config", "cpu5-config", "CPU5"),
+        ("cpu6_0_config", "cpu6-0-config", "CPU6"),
+        ("cpu6_1_config", "cpu6-1-config", "CPU6"),
+        ("cpu7_0_config", "cpu7-0-config", "CPU7"),
+        ("cpu7_1_config", "cpu7-1-config", "CPU7"),
     ]
-    for label, node in cpu_step_nodes:
+    for label, node, cpu_ref in cpu_step_nodes:
         th = replace_once(
             th,
             f"\t\t\t{label}: {node} {{\n"
             "\t\t\t\ttemperature = <110000>;\n"
-            "\t\t\t\thysteresis = <10000>;",
+            "\t\t\t\thysteresis = <10000>;\n"
+            "\t\t\t\ttype = \"passive\";\n"
+            "\t\t\t};\n"
+            "\t\t};\n"
+            "\t\tcooling-maps {\n"
+            f"\t\t\t{cpu_ref.lower()}_cdev {{\n"
+            f"\t\t\t\ttrip = <&{label}>;\n"
+            "\t\t\t\tcooling-device =\n"
+            f"\t\t\t\t\t<&{cpu_ref} THERMAL_MAX_LIMIT\n"
+            "\t\t\t\t\t\tTHERMAL_MAX_LIMIT>;",
             f"\t\t\t{label}: {node} {{\n"
-            "\t\t\t\ttemperature = <78000>;\n"
-            "\t\t\t\thysteresis = <5000>;",
-            f"sdmmagpie-thermal.dtsi {label} 78C",
+            "\t\t\t\ttemperature = <74000>;\n"
+            "\t\t\t\thysteresis = <4000>;\n"
+            "\t\t\t\ttype = \"passive\";\n"
+            "\t\t\t};\n"
+            "\t\t};\n"
+            "\t\tcooling-maps {\n"
+            f"\t\t\t{cpu_ref.lower()}_cdev {{\n"
+            f"\t\t\t\ttrip = <&{label}>;\n"
+            "\t\t\t\tcooling-device =\n"
+            f"\t\t\t\t\t<&{cpu_ref} THERMAL_NO_LIMIT\n"
+            "\t\t\t\t\t\t(THERMAL_MAX_LIMIT - 1)>;",
+            f"sdmmagpie-thermal.dtsi {label} 74C progressive cap",
         )
     skin_trips = [
         ("gold_trip", "gold-trip", 50000, 0, 41000, 2000),
@@ -1922,7 +2066,7 @@ def patch_step_chg_jeita() -> None:
         "step-chg-jeita OVERCHARGE_VOTER, BYPASS_CHG_VOTER, and charge_limit param",
     )
 
-    # 2. Progressive cool-charging FCC cap in handle_jeita() (full 33W up to 41.0C)
+    # 2. Progressive cool-charging FCC cap in handle_jeita() (full 33W up to 40.0C)
     step = replace_once(
         step,
         "\tif (rc < 0)\n"
@@ -1933,27 +2077,27 @@ def patch_step_chg_jeita() -> None:
         "\t\tfcc_ua = 0;\n"
         "\n"
         "\tif (fcc_ua > 0) {\n"
-        "\t\tif (temp >= 455 && fcc_ua > 1800000)\n"
-        "\t\t\tfcc_ua = 1800000;\n"
-        "\t\telse if (temp >= 440 && fcc_ua > 2500000)\n"
-        "\t\t\tfcc_ua = 2500000;\n"
-        "\t\telse if (temp >= 425 && fcc_ua > 3500000)\n"
+        "\t\tif (temp >= 435 && fcc_ua > 600000)\n"
+        "\t\t\tfcc_ua = 600000;\n"
+        "\t\telse if (temp >= 425 && fcc_ua > 1200000)\n"
+        "\t\t\tfcc_ua = 1200000;\n"
+        "\t\telse if (temp >= 415 && fcc_ua > 2200000)\n"
+        "\t\t\tfcc_ua = 2200000;\n"
+        "\t\telse if (temp >= 400 && fcc_ua > 3500000)\n"
         "\t\t\tfcc_ua = 3500000;\n"
-        "\t\telse if (temp >= 410 && fcc_ua > 4500000)\n"
-        "\t\t\tfcc_ua = 4500000;\n"
         "\t}\n"
         "\n"
         "\tif (!chip->fcc_votable)",
         "step-chg-jeita progressive cool-charging FCC cap",
     )
 
-    # 3. Warm float-voltage derating (<=4.35V >=44.5C) and 4.45V ceiling
+    # 3. Warm float-voltage derating (<=4.35V >=43.5C) and 4.45V ceiling
     step = replace_once(
         step,
         "set_jeita_fv:\n"
         "\tvote(chip->fv_votable, JEITA_VOTER, fv_uv ? true : false, fv_uv);",
         "set_jeita_fv:\n"
-        "\tif (temp >= 445 && (fv_uv == 0 || fv_uv > 4350000))\n"
+        "\tif (temp >= 435 && (fv_uv == 0 || fv_uv > 4350000))\n"
         "\t\tfv_uv = 4350000;\n"
         "\telse if (fv_uv > 4450000)\n"
         "\t\tfv_uv = 4450000;\n"

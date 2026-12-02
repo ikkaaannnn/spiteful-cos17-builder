@@ -27,7 +27,7 @@ on:
       include_dtbo:
         description: "Include dtbo.img inside AnyKernel3 zip (false preserves stock ColorOS 17 dtbo)"
         required: true
-        default: false
+        default: true
         type: boolean
       thinlto:
         description: "Enable Clang ThinLTO"
@@ -51,7 +51,7 @@ jobs:
       KERNEL_BRANCH: ${{ inputs.kernel_branch || 'staging-buildout' }}
       TOOLCHAIN: ${{ inputs.toolchain || 'aosp-clang' }}
       USE_PSI: ${{ inputs.use_psi != '' && inputs.use_psi || 'true' }}
-      INCLUDE_DTBO: ${{ inputs.include_dtbo != '' && inputs.include_dtbo || 'false' }}
+      INCLUDE_DTBO: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.include_dtbo) || 'true' }}
       THINLTO: ${{ inputs.thinlto != '' && inputs.thinlto || 'true' }}
       CREATE_RELEASE: ${{ inputs.create_release != '' && inputs.create_release || 'false' }}
       ZRAM_LZ4_DEFAULT: "true"
@@ -145,7 +145,7 @@ jobs:
         run: |
           python3 "${GITHUB_WORKSPACE}/scripts/apply_source_patches.py"
           git diff --stat
-          git diff -- drivers/power/supply/ drivers/input/touchscreen/ drivers/block/zram/zram_drv.c kernel/sched/cpufreq_schedutil.c include/linux/sched/cpufreq.h arch/arm64/boot/dts/qcom/sdmmagpie.dtsi arch/arm64/boot/dts/qcom/sdmmagpie-gpu.dtsi arch/arm64/boot/dts/qcom/sdmmagpie-thermal.dtsi include/linux/tick.h kernel/time/tick-internal.h kernel/rcu/tree_plugin.h include/trace/events/sched.h drivers/media/platform/msm/vidc/msm_vidc_debug.c drivers/base/power/boeffla_wl_blocker.h || true
+          git diff -- drivers/power/supply/ drivers/input/touchscreen/ drivers/block/zram/zram_drv.c kernel/sched/cpufreq_schedutil.c include/linux/sched/cpufreq.h arch/arm64/boot/dts/qcom/sdmmagpie.dtsi arch/arm64/boot/dts/qcom/sdmmagpie-gpu.dtsi arch/arm64/boot/dts/qcom/sdmmagpie-thermal.dtsi arch/arm64/boot/dts/qcom/xiaomi/sweet/sweet-sdmmagpie.dtsi include/linux/tick.h kernel/time/tick-internal.h kernel/rcu/tree_plugin.h include/trace/events/sched.h drivers/media/platform/msm/vidc/msm_vidc_debug.c drivers/base/power/boeffla_wl_blocker.h || true
           if [ -d KernelSU ]; then git -C KernelSU diff -- kernel/hook/lsm_hooks.c || true; fi
           make O=out sweet_defconfig
           bash "${GITHUB_WORKSPACE}/scripts/apply_cos17_patches.sh"
@@ -233,6 +233,9 @@ jobs:
 
           echo "==> Verifying packaged zip..."
           unzip -l "${GITHUB_WORKSPACE}/release_out/${ZIP_NAME}"
+          if [ "${INCLUDE_DTBO}" = "true" ]; then
+            unzip -l "${GITHUB_WORKSPACE}/release_out/${ZIP_NAME}" | grep -Eq "[[:space:]]dtbo\.img$"
+          fi
           grep -Fxq "device.name3=OP595DL1" AnyKernel3/anykernel.sh
           grep -Fxq "supported.versions=14-17" AnyKernel3/anykernel.sh
           grep -Fxq "dump_boot;" AnyKernel3/anykernel.sh

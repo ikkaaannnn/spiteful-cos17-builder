@@ -2205,12 +2205,96 @@ def patch_step_chg_jeita() -> None:
     step_path.write_text(step, encoding="utf-8")
 
 
+def patch_sweet_dtbo() -> None:
+    """Tune sweet DTBO overlay (sweet-sdmmagpie.dtsi) warm charging mitigation tables."""
+    sweet_dtsi_path = pathlib.Path("arch/arm64/boot/dts/qcom/xiaomi/sweet/sweet-sdmmagpie.dtsi")
+    if not sweet_dtsi_path.is_file():
+        print("   - sweet-sdmmagpie.dtsi not found; skipping DTBO tuning")
+        return
+
+    print("-> Patching arch/arm64/boot/dts/qcom/xiaomi/sweet/sweet-sdmmagpie.dtsi (dtbo.img)...")
+    dtsi = sweet_dtsi_path.read_text(encoding="utf-8")
+
+    # Align pm6150_charger thermal mitigation levels 10..15 (>=40.5C..>=43.5C) across
+    # all charging modes (main, icl, dcp, qc2, qc3-normal, qc3-cp, pd-base, pps-cp)
+    # while leaving levels 0..9 (<40.5C full-speed charging) completely stock.
+    dtsi = replace_once(
+        dtsi,
+        "\tqcom,thermal-mitigation = <6000000 5000000 4500000 4000000 3500000 3000000 2900000\n"
+        "\t\t\t\t   2800000 2600000 2400000 2200000 2000000 1800000 1500000\n"
+        "\t\t\t\t   1000000 500000>;\n"
+        "\tqcom,thermal-mitigation-icl\n"
+        "\t\t\t\t = <3000000 3000000 3000000 2400000 2200000 2100000 2000000\n"
+        "\t\t\t\t   2000000 2000000 1900000 1800000 1600000 1500000 1300000\n"
+        "\t\t\t\t   1300000 750000>;\n"
+        "\tqcom,thermal-mitigation-dcp\n"
+        "\t\t\t\t= <1800000 1800000 1800000 1800000 1800000 1800000 1800000\n"
+        "\t\t\t\t   1800000 1800000 1700000 1600000 1400000 1200000 1100000\n"
+        "\t\t\t\t   1100000 1000000>;\n"
+        "\tqcom,thermal-mitigation-qc2\n"
+        "\t\t\t\t= <1500000 1500000 1500000 1500000 1450000 1400000 1350000\n"
+        "\t\t\t\t   1300000 1150000 1100000 1000000 900000 850000 750000\n"
+        "\t\t\t\t   650000 500000>;\n"
+        "\tqcom,thermal-fcc-qc3-normal\n"
+        "\t\t\t\t= <6000000 5000000 4500000 4000000 3500000 3000000 2900000\n"
+        "\t\t\t\t   2800000 2700000 2600000 2400000 2200000 2000000 2000000\n"
+        "\t\t\t\t   750000 700000>;\n"
+        "\tqcom,thermal-fcc-qc3-cp\n"
+        "\t\t\t\t= <6000000 5000000 4500000 4000000 3500000 3300000 3200000\n"
+        "\t\t\t\t   3100000 3000000 2800000 2600000 2400000 2200000 2000000\n"
+        "\t\t\t\t   2000000 200000>;\n"
+        "\tqcom,thermal-mitigation-pd-base\n"
+        "\t\t\t\t= <6000000 5000000 4500000 4000000 3400000 3300000 3200000\n"
+        "\t\t\t\t   3100000 3000000 2800000 2600000 2400000 2200000 2000000\n"
+        "\t\t\t\t   1000000 700000>;\n"
+        "\tqcom,thermal-fcc-pps-cp\n"
+        "\t\t\t\t= <6000000 5500000 5000000 4500000 4100000 3900000 3500000\n"
+        "\t\t\t\t   3200000 3100000 2800000 2600000 2400000 2200000 2000000\n"
+        "\t\t\t\t   1000000 700000>;",
+        "\tqcom,thermal-mitigation = <6000000 5000000 4500000 4000000 3500000 3000000 2900000\n"
+        "\t\t\t\t   2800000 2600000 2400000 2000000 1600000 1300000 1000000\n"
+        "\t\t\t\t   600000 300000>;\n"
+        "\tqcom,thermal-mitigation-icl\n"
+        "\t\t\t\t = <3000000 3000000 3000000 2400000 2200000 2100000 2000000\n"
+        "\t\t\t\t   2000000 2000000 1900000 1600000 1400000 1200000 1000000\n"
+        "\t\t\t\t   750000 500000>;\n"
+        "\tqcom,thermal-mitigation-dcp\n"
+        "\t\t\t\t= <1800000 1800000 1800000 1800000 1800000 1800000 1800000\n"
+        "\t\t\t\t   1800000 1800000 1700000 1400000 1200000 1000000 800000\n"
+        "\t\t\t\t   600000 400000>;\n"
+        "\tqcom,thermal-mitigation-qc2\n"
+        "\t\t\t\t= <1500000 1500000 1500000 1500000 1450000 1400000 1350000\n"
+        "\t\t\t\t   1300000 1150000 1100000 1000000 850000 700000 600000\n"
+        "\t\t\t\t   500000 300000>;\n"
+        "\tqcom,thermal-fcc-qc3-normal\n"
+        "\t\t\t\t= <6000000 5000000 4500000 4000000 3500000 3000000 2900000\n"
+        "\t\t\t\t   2800000 2700000 2600000 2000000 1600000 1300000 1000000\n"
+        "\t\t\t\t   600000 300000>;\n"
+        "\tqcom,thermal-fcc-qc3-cp\n"
+        "\t\t\t\t= <6000000 5000000 4500000 4000000 3500000 3300000 3200000\n"
+        "\t\t\t\t   3100000 3000000 2800000 2000000 1600000 1200000 900000\n"
+        "\t\t\t\t   500000 200000>;\n"
+        "\tqcom,thermal-mitigation-pd-base\n"
+        "\t\t\t\t= <6000000 5000000 4500000 4000000 3400000 3300000 3200000\n"
+        "\t\t\t\t   3100000 3000000 2800000 2000000 1600000 1300000 1000000\n"
+        "\t\t\t\t   600000 300000>;\n"
+        "\tqcom,thermal-fcc-pps-cp\n"
+        "\t\t\t\t= <6000000 5500000 5000000 4500000 4100000 3900000 3500000\n"
+        "\t\t\t\t   3200000 3100000 2800000 2200000 1800000 1400000 1000000\n"
+        "\t\t\t\t   600000 300000>;",
+        "sweet-sdmmagpie.dtsi warm pm6150_charger thermal mitigation levels",
+    )
+
+    sweet_dtsi_path.write_text(dtsi, encoding="utf-8")
+
+
 def main() -> None:
     print("==> Applying upstream kernel source patches...")
     patch_zram_sysctl()
     patch_bakasu_key_permission()
     patch_smb5_charging()
     patch_step_chg_jeita()
+    patch_sweet_dtbo()
     patch_ln8000_charger()
     patch_pd_policy_manager()
     patch_thermal_sched_cooling()

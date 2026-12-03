@@ -43,6 +43,13 @@ Repository ini menyiapkan build otomatis via **GitHub Actions (`ubuntu-latest`)*
      - Menyediakan kontrol **Bypass Charging dengan Threshold** di `/sys/class/oplus_chg/battery/{bypass_chg_enable,bypass_threshold,bypass_status}` (`0` = off, `1` = one-shot auto-off saat kabel dicabut seperti UI ColorOS, `2` = persisten; threshold `20..100%`, default `80%`, hysteresis `2%`) menggunakan `BYPASS_CHG_VOTER` agar suplai daya langsung ke sistem tanpa mengisi baterai begitu threshold tercapai.
      - Menyinkronkan `POWER_SUPPLY_PROP_BQ_INPUT_SUSPEND` dengan `chg_disable_votable` dan memicu `power_supply_changed(batt_psy)` pada toggle `CHARGING_ENABLED`, sehingga charge pump 33W LN8000 maupun SMB5 ikut berhenti mengisi saat fitur Smart Charging, Custom Charging Limit, atau Bypass Charging aktif.
 
+7. **Dukungan Container Runtime Droidspaces-OSS (`branch droidspaces`, `https://github.com/ravindu644/droidspaces-oss`)**
+   - **Patch Kernel Non-GKI (`kernel/cgroup/cgroup.c`, `net/netfilter/xt_qtaguid.c`)**:
+     - Memulihkan symlink prefix file cgroup (`%s.%s`, misalnya `cpuset.cpus` -> `cpus`) saat hierarki cgroup v1 dimount dengan `CGRP_ROOT_NOPREFIX` di Android agar LXC/systemd/Docker di dalam container Droidspaces tetap terbaca.
+     - Menyertakan perbaikan opsional `xt_qtaguid.c` (`iface_stat_fmt_proc_show`, otomatis dilewati dengan aman pada pohon `4.14.357` yang sudah memakai eBPF).
+   - **Konfigurasi Kernel Lengkap Non-GKI (`scripts/apply_cos17_patches.sh`)**:
+     - Mengaktifkan IPC & Namespace (`SYSVIPC`, `POSIX_MQUEUE`, `NAMESPACES`, `PID_NS`, `UTS_NS`, `IPC_NS`, `NET_NS`, `USER_NS`), kontrol cgroup penuh + pembatasan resource (`CGROUP_DEVICE`, `FAIR_GROUP_SCHED`, `CFS_BANDWIDTH`, `CGROUP_FREEZER`, `CGROUP_NET_PRIO`, `CGROUP_PIDS`, `MEMCG`, `MEMCG_SWAP`, `MEMCG_SWAP_ENABLED`), `DEVTMPFS`, `OVERLAY_FS`, `TMPFS_POSIX_ACL`/`TMPFS_XATTR` (NixOS), `MACVLAN`, `VETH`, `BRIDGE_NETFILTER`, NAT IPv4/IPv6 (`IP6_NF_NAT`, `IP6_NF_TARGET_MASQUERADE`, `NF_TABLES`, `NF_CT_NETLINK`, `NETFILTER_XT_MATCH_ADDRTYPE`), serta modul firewall UFW/Fail2Ban (`IP_SET`, `NETFILTER_XT_TARGET_LOG`, `NETFILTER_XT_MATCH_RECENT`) dengan `ANDROID_PARANOID_NETWORK` nonaktif.
+
 ---
 
 ## Cara Push ke GitHub & Menjalankan Build

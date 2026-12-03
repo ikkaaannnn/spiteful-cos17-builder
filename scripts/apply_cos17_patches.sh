@@ -87,6 +87,97 @@ scripts/config --file "${CFG}" \
   --disable UPROBE_EVENTS \
   --disable FTRACE_STARTUP_TEST
 
+echo " -> Enabling Droidspaces-OSS LXC/systemd/Docker container runtime options..."
+scripts/config --file "${CFG}" \
+  --enable SYSCTL \
+  --enable SYSVIPC \
+  --enable POSIX_MQUEUE \
+  --enable NAMESPACES \
+  --enable PID_NS \
+  --enable UTS_NS \
+  --enable IPC_NS \
+  --enable NET_NS \
+  --enable USER_NS \
+  --enable SECCOMP \
+  --enable SECCOMP_FILTER \
+  --enable CGROUPS \
+  --enable CGROUP_DEVICE \
+  --enable CGROUP_SCHED \
+  --enable FAIR_GROUP_SCHED \
+  --enable CFS_BANDWIDTH \
+  --enable CGROUP_FREEZER \
+  --enable CGROUP_NET_PRIO \
+  --enable CGROUP_PIDS \
+  --enable CGROUP_CPUACCT \
+  --enable MEMCG \
+  --enable MEMCG_SWAP \
+  --enable MEMCG_SWAP_ENABLED \
+  --enable DEVTMPFS \
+  --enable OVERLAY_FS \
+  --enable BLK_DEV_LOOP \
+  --enable EXT4_FS \
+  --enable TMPFS_POSIX_ACL \
+  --enable TMPFS_XATTR \
+  --enable FUSE_FS \
+  --enable TUN \
+  --enable FW_LOADER \
+  --enable FW_LOADER_USER_HELPER \
+  --enable VETH \
+  --enable BRIDGE \
+  --enable BRIDGE_NETFILTER \
+  --enable MACVLAN \
+  --enable NETFILTER \
+  --enable NETFILTER_ADVANCED \
+  --enable NF_CONNTRACK \
+  --enable IP_NF_IPTABLES \
+  --enable IP_NF_FILTER \
+  --enable NF_NAT \
+  --enable NF_TABLES \
+  --enable IP_NF_TARGET_MASQUERADE \
+  --enable NF_NAT_MASQUERADE_IPV4 \
+  --enable NETFILTER_XT_TARGET_TCPMSS \
+  --enable NETFILTER_XT_MATCH_ADDRTYPE \
+  --enable NF_CT_NETLINK \
+  --enable NF_NAT_REDIRECT \
+  --enable IP_ADVANCED_ROUTER \
+  --enable IP_MULTIPLE_TABLES \
+  --enable NF_CONNTRACK_IPV4 \
+  --enable NF_NAT_IPV4 \
+  --enable IP_NF_NAT \
+  --enable IPV6 \
+  --enable IPV6_MULTIPLE_TABLES \
+  --enable IP6_NF_IPTABLES \
+  --enable IP6_NF_FILTER \
+  --enable IP6_NF_MANGLE \
+  --enable IP6_NF_NAT \
+  --enable IP6_NF_TARGET_MASQUERADE \
+  --enable NF_CONNTRACK_IPV6 \
+  --enable NF_NAT_IPV6 \
+  --enable NF_NAT_MASQUERADE_IPV6 \
+  --enable NETFILTER_XT_MATCH_COMMENT \
+  --enable NETFILTER_XT_MATCH_STATE \
+  --enable NETFILTER_XT_MATCH_CONNTRACK \
+  --enable NETFILTER_XT_MATCH_MULTIPORT \
+  --enable NETFILTER_XT_MATCH_HL \
+  --enable IP_NF_TARGET_REJECT \
+  --enable IP6_NF_TARGET_REJECT \
+  --enable NETFILTER_XT_TARGET_LOG \
+  --enable NETFILTER_XT_MATCH_RECENT \
+  --enable NETFILTER_XT_MATCH_LIMIT \
+  --enable NETFILTER_XT_MATCH_HASHLIMIT \
+  --enable NETFILTER_XT_MATCH_OWNER \
+  --enable NETFILTER_XT_MATCH_PKTTYPE \
+  --enable NETFILTER_XT_MATCH_MARK \
+  --enable NETFILTER_XT_TARGET_MARK \
+  --enable IP_SET \
+  --enable IP_SET_HASH_IP \
+  --enable IP_SET_HASH_NET \
+  --enable NETFILTER_XT_SET \
+  --enable NETFILTER_NETLINK_QUEUE \
+  --enable NETFILTER_NETLINK_LOG \
+  --enable NETFILTER_XT_TARGET_NFLOG \
+  --disable ANDROID_PARANOID_NETWORK
+
 # Disable LOCALVERSION_AUTO/SHA if desired? Keep upstream behavior unless overridden,
 # LOCALVERSION tag still identifies the COS17 build clearly.
 
@@ -233,4 +324,51 @@ if [[ "${ZRAM_LZ4_DEFAULT}" == "true" ]]; then
   assert_cfg 'CONFIG_ZRAM_DEF_COMP="lz4"'
 fi
 
-echo "==> All ColorOS 17 config assertions passed!"
+# Droidspaces-OSS non-GKI container runtime requirements
+assert_cfg "CONFIG_SYSVIPC=y"
+assert_cfg "CONFIG_POSIX_MQUEUE=y"
+assert_cfg "CONFIG_NAMESPACES=y"
+assert_cfg "CONFIG_PID_NS=y"
+assert_cfg "CONFIG_UTS_NS=y"
+assert_cfg "CONFIG_IPC_NS=y"
+assert_cfg "CONFIG_NET_NS=y"
+assert_cfg "CONFIG_USER_NS=y"
+assert_cfg "CONFIG_SECCOMP=y"
+assert_cfg "CONFIG_SECCOMP_FILTER=y"
+assert_cfg "CONFIG_CGROUPS=y"
+assert_cfg "CONFIG_CGROUP_DEVICE=y"
+assert_cfg "CONFIG_CGROUP_SCHED=y"
+assert_cfg "CONFIG_FAIR_GROUP_SCHED=y"
+assert_cfg "CONFIG_CFS_BANDWIDTH=y"
+assert_cfg "CONFIG_CGROUP_FREEZER=y"
+assert_cfg "CONFIG_CGROUP_NET_PRIO=y"
+assert_cfg "CONFIG_CGROUP_PIDS=y"
+assert_cfg "CONFIG_CGROUP_CPUACCT=y"
+assert_cfg "CONFIG_MEMCG=y"
+assert_cfg "CONFIG_MEMCG_SWAP=y"
+assert_cfg "CONFIG_MEMCG_SWAP_ENABLED=y"
+assert_cfg "CONFIG_DEVTMPFS=y"
+assert_cfg "CONFIG_BLK_DEV_LOOP=y"
+assert_cfg "CONFIG_EXT4_FS=y"
+assert_cfg "CONFIG_TMPFS_POSIX_ACL=y"
+assert_cfg "CONFIG_TMPFS_XATTR=y"
+assert_cfg "CONFIG_FUSE_FS=y"
+assert_cfg "CONFIG_TUN=y"
+assert_cfg "CONFIG_VETH=y"
+assert_cfg "CONFIG_BRIDGE=y"
+assert_cfg "CONFIG_BRIDGE_NETFILTER=y"
+assert_cfg "CONFIG_MACVLAN=y"
+assert_cfg "CONFIG_NF_TABLES=y"
+assert_cfg "CONFIG_NF_CT_NETLINK=y"
+assert_cfg "CONFIG_NETFILTER_XT_MATCH_ADDRTYPE=y"
+assert_cfg "CONFIG_IP_NF_TARGET_MASQUERADE=y"
+assert_cfg "CONFIG_IP6_NF_NAT=y"
+assert_cfg "CONFIG_IP6_NF_TARGET_MASQUERADE=y"
+assert_cfg "CONFIG_IP_SET=y"
+assert_cfg "CONFIG_IP_SET_HASH_IP=y"
+assert_cfg "CONFIG_IP_SET_HASH_NET=y"
+assert_cfg "CONFIG_NETFILTER_XT_SET=y"
+assert_cfg "CONFIG_NETFILTER_XT_TARGET_LOG=y"
+assert_cfg "CONFIG_NETFILTER_XT_MATCH_RECENT=y"
+
+echo "==> All ColorOS 17 + Droidspaces-OSS config assertions passed!"

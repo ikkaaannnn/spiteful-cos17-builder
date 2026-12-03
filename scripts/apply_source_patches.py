@@ -2288,6 +2288,67 @@ def patch_sweet_dtbo() -> None:
     sweet_dtsi_path.write_text(dtsi, encoding="utf-8")
 
 
+def patch_droidspaces_compat() -> None:
+    """Apply Droidspaces-OSS non-GKI kernel patches (cgroup prefix symlinks & optional xt_qtaguid panic fix)."""
+    print("-> Applying Droidspaces-OSS non-GKI kernel compatibility patches...")
+
+    # 1. Restore cgroup file prefix symlinks (e.g. cpuset.cpus -> cpus) when mounted with CGRP_ROOT_NOPREFIX
+    cgroup_path = pathlib.Path("kernel/cgroup/cgroup.c")
+    if not cgroup_path.is_file():
+        print(f"ERROR: {cgroup_path} not found", file=sys.stderr)
+        sys.exit(1)
+
+    cgroup = cgroup_path.read_text(encoding="utf-8")
+    cgroup = replace_once(
+        cgroup,
+        "\t\tcfile->kn = kn;\n"
+        "\t\tspin_unlock_irq(&cgroup_file_kn_lock);\n"
+        "\t}\n"
+        "\n"
+        "\treturn 0;\n"
+        "}\n",
+        "\t\tcfile->kn = kn;\n"
+        "\t\tspin_unlock_irq(&cgroup_file_kn_lock);\n"
+        "\t}\n"
+        "\n"
+        "\tif (cft->ss && (cgrp->root->flags & CGRP_ROOT_NOPREFIX) &&\n"
+        "\t    !(cft->flags & CFTYPE_NO_PREFIX)) {\n"
+        "\t\tsnprintf(name, CGROUP_FILE_NAME_MAX, \"%s.%s\", cft->ss->name, cft->name);\n"
+        "\t\tkernfs_create_link(cgrp->kn, name, kn);\n"
+        "\t}\n"
+        "\n"
+        "\treturn 0;\n"
+        "}\n",
+        "cgroup.c restore CGRP_ROOT_NOPREFIX file prefix symlinks for Droidspaces/LXC",
+    )
+    cgroup_path.write_text(cgroup, encoding="utf-8")
+
+    # 2. Optional xt_qtaguid null-devstats panic fix (absent on 4.14 trees that dropped xt_qtaguid for eBPF)
+    qtaguid_path = pathlib.Path("net/netfilter/xt_qtaguid.c")
+    if qtaguid_path.is_file():
+        qtaguid = qtaguid_path.read_text(encoding="utf-8")
+        qtaguid = replace_optional(
+            qtaguid,
+            "\tstruct rtnl_link_stats64 dev_stats, *stats;\n"
+            "\tstruct rtnl_link_stats64 no_dev_stats = {0};\n\n\n"
+            "\tiface_entry = list_entry(v, struct iface_stat, list);\n\n"
+            "\tif (iface_entry->active) {\n"
+            "\t\tstats = dev_get_stats(iface_entry->net_dev,\n"
+            "\t\t\t\t      &dev_stats);\n"
+            "\t} else {\n"
+            "\t\tstats = &no_dev_stats;\n"
+            "\t}",
+            "\tstruct rtnl_link_stats64 *stats;\n"
+            "\tstruct rtnl_link_stats64 no_dev_stats = {0};\n\n\n"
+            "\tiface_entry = list_entry(v, struct iface_stat, list);\n\n"
+            "\tstats = &no_dev_stats;",
+            "xt_qtaguid.c avoid dev_get_stats panic in iface_stat_fmt_proc_show",
+        )
+        qtaguid_path.write_text(qtaguid, encoding="utf-8")
+    else:
+        print("   - net/netfilter/xt_qtaguid.c not present; skipping optional xt_qtaguid patch")
+
+
 def main() -> None:
     print("==> Applying upstream kernel source patches...")
     patch_zram_sysctl()
@@ -2304,6 +2365,7 @@ def main() -> None:
     patch_active_drain()
     patch_device_kernel_bugs()
     patch_touchscreen_charger_jitter()
+    patch_droidspaces_compat()
     print("==> All source patches applied successfully!")
 
 

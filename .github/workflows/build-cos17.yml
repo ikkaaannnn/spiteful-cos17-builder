@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - droidspaces
   workflow_dispatch:
     inputs:
       kernel_branch:
@@ -145,7 +146,7 @@ jobs:
         run: |
           python3 "${GITHUB_WORKSPACE}/scripts/apply_source_patches.py"
           git diff --stat
-          git diff -- drivers/power/supply/ drivers/input/touchscreen/ drivers/block/zram/zram_drv.c kernel/sched/cpufreq_schedutil.c include/linux/sched/cpufreq.h arch/arm64/boot/dts/qcom/sdmmagpie.dtsi arch/arm64/boot/dts/qcom/sdmmagpie-gpu.dtsi arch/arm64/boot/dts/qcom/sdmmagpie-thermal.dtsi arch/arm64/boot/dts/qcom/xiaomi/sweet/sweet-sdmmagpie.dtsi include/linux/tick.h kernel/time/tick-internal.h kernel/rcu/tree_plugin.h include/trace/events/sched.h drivers/media/platform/msm/vidc/msm_vidc_debug.c drivers/base/power/boeffla_wl_blocker.h || true
+          git diff -- drivers/power/supply/ drivers/input/touchscreen/ drivers/block/zram/zram_drv.c kernel/sched/cpufreq_schedutil.c include/linux/sched/cpufreq.h arch/arm64/boot/dts/qcom/sdmmagpie.dtsi arch/arm64/boot/dts/qcom/sdmmagpie-gpu.dtsi arch/arm64/boot/dts/qcom/sdmmagpie-thermal.dtsi arch/arm64/boot/dts/qcom/xiaomi/sweet/sweet-sdmmagpie.dtsi kernel/cgroup/cgroup.c net/netfilter/xt_qtaguid.c include/linux/tick.h kernel/time/tick-internal.h kernel/rcu/tree_plugin.h include/trace/events/sched.h drivers/media/platform/msm/vidc/msm_vidc_debug.c drivers/base/power/boeffla_wl_blocker.h || true
           if [ -d KernelSU ]; then git -C KernelSU diff -- kernel/hook/lsm_hooks.c || true; fi
           make O=out sweet_defconfig
           bash "${GITHUB_WORKSPACE}/scripts/apply_cos17_patches.sh"
@@ -193,11 +194,11 @@ jobs:
           find AnyKernel3 -type f -name "*.sh" -exec sed -i '1s|^#!/sbin/sh|#!/system/bin/sh|' {} + || true
 
           if [ "${KERNEL_BRANCH}" = "staging-buildout" ]; then
-            KSTR="Seijaku-v2.0-Hyoga (tbyool ${SHORT_SHA} | BakaSU + SuSFS v2.4.0 + NoMount)"
-            ZIP_NAME="Seijaku_v2.0_Hyoga_sweet_BakaSU_SuSFS_NoMount_${BUILD_DATE}_${SHORT_SHA}.zip"
+            KSTR="Seijaku-v2.0-Hyoga + Droidspaces (tbyool ${SHORT_SHA} | BakaSU + SuSFS v2.4.0 + NoMount)"
+            ZIP_NAME="Seijaku_v2.0_Hyoga_Droidspaces_sweet_BakaSU_SuSFS_NoMount_${BUILD_DATE}_${SHORT_SHA}.zip"
           else
-            KSTR="Seijaku-v2.0-Hyoga (tbyool ${KERNEL_BRANCH} ${SHORT_SHA})"
-            ZIP_NAME="Seijaku_v2.0_Hyoga_sweet_${KERNEL_BRANCH//\//_}_${BUILD_DATE}_${SHORT_SHA}.zip"
+            KSTR="Seijaku-v2.0-Hyoga + Droidspaces (tbyool ${KERNEL_BRANCH} ${SHORT_SHA})"
+            ZIP_NAME="Seijaku_v2.0_Hyoga_Droidspaces_sweet_${KERNEL_BRANCH//\//_}_${BUILD_DATE}_${SHORT_SHA}.zip"
           fi
 
           cp "${GITHUB_WORKSPACE}/anykernel/anykernel.sh" AnyKernel3/anykernel.sh

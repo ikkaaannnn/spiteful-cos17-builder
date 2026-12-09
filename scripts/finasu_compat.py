@@ -1920,7 +1920,15 @@ def _patch_selinux_legacy(root: pathlib.Path) -> None:
                 "#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 1, 0)\n"
                 "#include <linux/flex_array.h>\n"
                 "#endif\n"
+                "#include \"ss/policydb.h\"\n"
+                "#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 9, 0)\n"
+                "#ifndef symtab_search\n"
+                "#define symtab_search(s, name) hashtab_search((s)->table, name)\n"
+                "#endif\n"
+                "#endif\n"
                 "#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)\n"
+                "extern struct policydb *backup_policydb;\n"
+                "extern struct sidtab *backup_sidtab;\n"
                 "struct ksu_backup_policy_view {\n"
                 "    struct policydb *policydb;\n"
                 "    struct sidtab *sidtab;\n"
@@ -1947,8 +1955,7 @@ def _patch_selinux_legacy(root: pathlib.Path) -> None:
                 "#else\n"
                 "#define ksu_status_lock (&selinux_state.status_lock)\n"
                 "#define ksu_status_page (selinux_state.status_page)\n"
-                "#endif\n"
-                "#include \"ss/policydb.h\"",
+                "#endif",
                 "FinaSU selinux_hide.c legacy policy view & status lock/page",
             ),
             (

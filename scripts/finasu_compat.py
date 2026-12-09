@@ -370,6 +370,15 @@ def _patch_hooks_and_headers(root: pathlib.Path) -> None:
                 "#endif",
                 "FinaSU patch_memory.c handle pud_sect/pmd_sect < 5.6",
             ),
+            (
+                "#define ksu_flush_icache(start, end) __flush_icache_range(start, end)",
+                "#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 19, 0)\n"
+                "#define ksu_flush_icache(start, end) __flush_icache_range(start, end)\n"
+                "#else\n"
+                "#define ksu_flush_icache(start, end) flush_icache_range(start, end)\n"
+                "#endif",
+                "FinaSU patch_memory.c flush_icache_range on < 4.19",
+            ),
         ],
     )
 

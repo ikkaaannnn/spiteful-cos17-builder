@@ -291,6 +291,29 @@ def _patch_kconfig_and_core(root: pathlib.Path) -> None:
 
 def _patch_hooks_and_headers(root: pathlib.Path) -> None:
     _patch_file(
+        root / "hook/syscall_hook.h",
+        [
+            (
+                "#include <asm/syscall.h>\n\n"
+                "#if defined(__x86_64__)\n"
+                "typedef sys_call_ptr_t syscall_fn_t;\n"
+                "#elif defined(__riscv)\n"
+                "typedef long (*syscall_fn_t)(const struct pt_regs *);\n"
+                "#endif",
+                "#include <linux/version.h>\n"
+                "#include <asm/syscall.h>\n\n"
+                "struct pt_regs;\n\n"
+                "#if defined(__x86_64__)\n"
+                "typedef sys_call_ptr_t syscall_fn_t;\n"
+                "#elif defined(__riscv) || (defined(__aarch64__) && LINUX_VERSION_CODE < KERNEL_VERSION(4, 19, 0))\n"
+                "typedef long (*syscall_fn_t)(const struct pt_regs *);\n"
+                "#endif",
+                "FinaSU hook/syscall_hook.h define syscall_fn_t on arm64 < 4.19",
+            ),
+        ],
+    )
+
+    _patch_file(
         root / "hook/arm64/patch_memory.c",
         [
             (
@@ -298,9 +321,54 @@ def _patch_hooks_and_headers(root: pathlib.Path) -> None:
                 "#include <linux/version.h>\n"
                 "#include \"linux/uaccess.h\"\n"
                 "#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 8, 0)\n"
+                "#include <asm/pgtable.h>\n"
                 "#define copy_to_kernel_nofault(dst, src, size) probe_kernel_write((dst), (src), (size))\n"
+                "#endif\n"
+                "#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 18, 0)\n"
+                "#ifndef __pte_to_phys\n"
+                "#define __pte_to_phys(pte) ((unsigned long)pte_pfn(pte) << PAGE_SHIFT)\n"
+                "#endif\n"
+                "#ifndef __pmd_to_phys\n"
+                "#define __pmd_to_phys(pmd) ((unsigned long)pmd_pfn(pmd) << PAGE_SHIFT)\n"
+                "#endif\n"
+                "#ifndef __pud_to_phys\n"
+                "#define __pud_to_phys(pud) ((unsigned long)pud_pfn(pud) << PAGE_SHIFT)\n"
+                "#endif\n"
                 "#endif",
-                "FinaSU patch_memory.c copy_to_kernel_nofault < 5.8 compat",
+                "FinaSU patch_memory.c copy_to_kernel_nofault & __*_to_phys < 4.18 compat",
+            ),
+            (
+                "#if defined(pud_leaf)\n"
+                "    if (pud_leaf(*pud)) {\n"
+                "        return __pud_to_phys(*pud) + ((addr & ~PUD_MASK));\n"
+                "    }\n"
+                "#endif\n\n"
+                "    pmd = pmd_offset(pud, addr);\n"
+                "#if defined(pmd_leaf)\n"
+                "    if (pmd_leaf(*pmd)) {\n"
+                "        return __pmd_to_phys(*pmd) + ((addr & ~PMD_MASK));\n"
+                "    }\n"
+                "#endif",
+                "#if defined(pud_leaf)\n"
+                "    if (pud_leaf(*pud)) {\n"
+                "        return __pud_to_phys(*pud) + ((addr & ~PUD_MASK));\n"
+                "    }\n"
+                "#elif defined(pud_sect) || LINUX_VERSION_CODE < KERNEL_VERSION(5, 6, 0)\n"
+                "    if (pud_sect(*pud)) {\n"
+                "        return __pud_to_phys(*pud) + ((addr & ~PUD_MASK));\n"
+                "    }\n"
+                "#endif\n\n"
+                "    pmd = pmd_offset(pud, addr);\n"
+                "#if defined(pmd_leaf)\n"
+                "    if (pmd_leaf(*pmd)) {\n"
+                "        return __pmd_to_phys(*pmd) + ((addr & ~PMD_MASK));\n"
+                "    }\n"
+                "#elif defined(pmd_sect) || LINUX_VERSION_CODE < KERNEL_VERSION(5, 6, 0)\n"
+                "    if (pmd_sect(*pmd)) {\n"
+                "        return __pmd_to_phys(*pmd) + ((addr & ~PMD_MASK));\n"
+                "    }\n"
+                "#endif",
+                "FinaSU patch_memory.c handle pud_sect/pmd_sect < 5.6",
             ),
         ],
     )

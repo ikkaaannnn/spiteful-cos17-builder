@@ -487,6 +487,18 @@ def _patch_hooks_and_headers(root: pathlib.Path) -> None:
 
 def _patch_fs_and_taskwork(root: pathlib.Path) -> None:
     _patch_file(
+        root / "feature/kernel_umount.c",
+        [
+            (
+                "#include <linux/printk.h>",
+                "#include <linux/printk.h>\n"
+                "#include <linux/ratelimit.h>",
+                "FinaSU kernel_umount.c include <linux/ratelimit.h>",
+            ),
+        ],
+    )
+
+    _patch_file(
         root / "infra/su_mount_ns.c",
         [
             (
@@ -981,11 +993,12 @@ def _patch_selinux_legacy(root: pathlib.Path) -> None:
             (
                 "#include <linux/version.h>",
                 "#include <linux/version.h>\n"
+                "#include <linux/mm.h>\n"
                 "#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 1, 0)\n"
                 "#include <linux/flex_array.h>\n"
                 "#endif\n"
                 "#include \"security.h\"",
-                "FinaSU sepolicy.c include flex_array.h and security.h",
+                "FinaSU sepolicy.c include mm.h, flex_array.h, and security.h",
             ),
             (
                 "    for (i = 0; i < db->te_avtab.nslot; i++) {\n"
@@ -1472,6 +1485,8 @@ def _patch_selinux_legacy(root: pathlib.Path) -> None:
                 "#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)\n"
                 "struct selinux_policy *backup_sepolicy;\n"
                 "#else\n"
+                "#include <linux/mm.h>\n"
+                "#include <linux/mutex.h>\n"
                 "#include <linux/rwlock.h>\n"
                 "struct policydb *backup_policydb;\n"
                 "struct sidtab *backup_sidtab;\n"
@@ -1846,6 +1861,7 @@ def _patch_selinux_legacy(root: pathlib.Path) -> None:
             (
                 "#include \"ss/policydb.h\"",
                 "#include <linux/version.h>\n"
+                "#include <linux/ratelimit.h>\n"
                 "#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 1, 0)\n"
                 "#include <linux/flex_array.h>\n"
                 "#endif\n"

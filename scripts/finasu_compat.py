@@ -553,6 +553,50 @@ def _patch_fs_and_taskwork(root: pathlib.Path) -> None:
         root / "infra/file_wrapper.c",
         [
             (
+                "#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 1, 0)\n"
+                "static int ksu_wrapper_iopoll(struct kiocb *kiocb, struct io_comp_batch *icb, unsigned int v)\n"
+                "{\n"
+                "    struct ksu_file_wrapper *data = kiocb->ki_filp->private_data;\n"
+                "    struct file *orig = data->orig;\n"
+                "    kiocb->ki_filp = orig;\n"
+                "    return orig->f_op->iopoll(kiocb, icb, v);\n"
+                "}\n"
+                "#else\n"
+                "static int ksu_wrapper_iopoll(struct kiocb *kiocb, bool spin)\n"
+                "{\n"
+                "    struct ksu_file_wrapper *data = kiocb->ki_filp->private_data;\n"
+                "    struct file *orig = data->orig;\n"
+                "    kiocb->ki_filp = orig;\n"
+                "    return orig->f_op->iopoll(kiocb, spin);\n"
+                "}\n"
+                "#endif",
+                "#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 1, 0)\n"
+                "static int ksu_wrapper_iopoll(struct kiocb *kiocb, struct io_comp_batch *icb, unsigned int v)\n"
+                "{\n"
+                "    struct ksu_file_wrapper *data = kiocb->ki_filp->private_data;\n"
+                "    struct file *orig = data->orig;\n"
+                "    kiocb->ki_filp = orig;\n"
+                "    return orig->f_op->iopoll(kiocb, icb, v);\n"
+                "}\n"
+                "#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 1, 0)\n"
+                "static int ksu_wrapper_iopoll(struct kiocb *kiocb, bool spin)\n"
+                "{\n"
+                "    struct ksu_file_wrapper *data = kiocb->ki_filp->private_data;\n"
+                "    struct file *orig = data->orig;\n"
+                "    kiocb->ki_filp = orig;\n"
+                "    return orig->f_op->iopoll(kiocb, spin);\n"
+                "}\n"
+                "#endif",
+                "FinaSU file_wrapper.c guard ksu_wrapper_iopoll < 5.1",
+            ),
+            (
+                "    p->ops.iopoll = fp->f_op->iopoll ? ksu_wrapper_iopoll : NULL;",
+                "#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 1, 0)\n"
+                "    p->ops.iopoll = fp->f_op->iopoll ? ksu_wrapper_iopoll : NULL;\n"
+                "#endif",
+                "FinaSU file_wrapper.c guard f_op->iopoll assignment < 5.1",
+            ),
+            (
                 "static loff_t ksu_wrapper_remap_file_range(struct file *file_in, loff_t pos_in, struct file *file_out, loff_t pos_out,\n"
                 "                                           loff_t len, unsigned int remap_flags)\n"
                 "{\n"

@@ -5,6 +5,12 @@ import pathlib
 import re
 import sys
 
+_SCRIPT_DIR = str(pathlib.Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+
+from finasu_compat import patch_finasu
+
 
 def replace_once(text: str, old: str, new: str, label: str) -> str:
     """Replace `old` with `new` once, skipping if `new` is already present."""
@@ -68,28 +74,6 @@ def patch_zram_sysctl() -> None:
     zram_path.write_text(patched, encoding="utf-8")
     print("-> Patched drivers/block/zram/zram_drv.c (added {} sentinel to zram_sysctl_table)")
 
-
-def patch_bakasu_key_permission() -> None:
-    """Avoid spamming dmesg when ksu_get_session_keyring(cred) returns NULL."""
-    ksu_path = pathlib.Path("KernelSU/kernel/hook/lsm_hooks.c")
-    if not ksu_path.is_file():
-        print("-> KernelSU/kernel/hook/lsm_hooks.c not present; skipping BakaSU log patch")
-        return
-
-    text = ksu_path.read_text(encoding="utf-8")
-    target = (
-        "    init_session_keyring = ksu_get_session_keyring(cred);\n"
-        '    pr_info("%s: got init_session_keyring, trying install..\\n", __func__);'
-    )
-    guarded = (
-        "    init_session_keyring = ksu_get_session_keyring(cred);\n"
-        "    if (!init_session_keyring) {\n"
-        "        return 0;\n"
-        "    }\n"
-        '    pr_info("%s: got init_session_keyring, trying install..\\n", __func__);'
-    )
-    patched = replace_once(text, target, guarded, "BakaSU key_permission NULL guard")
-    ksu_path.write_text(patched, encoding="utf-8")
 
 
 def patch_smb5_charging() -> None:
@@ -2291,7 +2275,7 @@ def patch_sweet_dtbo() -> None:
 def main() -> None:
     print("==> Applying upstream kernel source patches...")
     patch_zram_sysctl()
-    patch_bakasu_key_permission()
+    patch_finasu()
     patch_smb5_charging()
     patch_step_chg_jeita()
     patch_sweet_dtbo()

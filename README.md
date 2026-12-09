@@ -1,12 +1,12 @@
 # Spiteful Kernel Builder for ColorOS 17 Port (`sweet` / `OP595DL1`)
 
-Repository ini menyiapkan build otomatis via **GitHub Actions (`ubuntu-latest`)** untuk meng-compile kernel [`tbyool/android_kernel_xiaomi_sm6150`](https://github.com/tbyool/android_kernel_xiaomi_sm6150) (default branch `staging-buildout`: **BakaSU + SuSFS v2.4.0 + NoMount**) agar kompatibel penuh dengan **ColorOS 17 Port** di Redmi Note 10 Pro (`sweet` / `OP595DL1`).
+Repository ini menyiapkan build otomatis via **GitHub Actions (`ubuntu-latest`)** untuk meng-compile kernel [`tbyool/android_kernel_xiaomi_sm6150`](https://github.com/tbyool/android_kernel_xiaomi_sm6150) (default branch `staging-buildout`, dengan KernelSU diganti ke **FinaSU v1.8.4 + SuSFS v2.4.0 + NoMount**) agar kompatibel penuh dengan **ColorOS 17 Port** di Redmi Note 10 Pro (`sweet` / `OP595DL1`).
 
 ## Penyesuaian Kompatibilitas ColorOS 17 Port
 
 1. **Menggunakan base AOSP (`staging-buildout`) bukan `MIUI-buildout`**
    - Port ColorOS 17 di device Anda memakai vendor AOSP/LineageOS (`Redmi/sweet_global/...`, display HAL `vendor.qti.hardware.display.allocator-service`, fingerprint `android.hardware.biometrics.fingerprint-service.xiaomi`), serta kernel `VantomKernel_COS17` yang berjalan saat ini juga berbasis AOSP.
-   - Branch `staging-buildout` sudah membawa **EROFS + zip/xattr/security**, **F2FS compression/encryption/inlinecrypt**, **BinderFS**, **eBPF**, **BakaSU**, **SuSFS v2.4.0**, dan **NoMount**.
+   - Branch `staging-buildout` sudah membawa **EROFS + zip/xattr/security**, **F2FS compression/encryption/inlinecrypt**, **BinderFS**, **eBPF**, **BakaSU** (diganti oleh builder ke **FinaSU v1.8.4**), **SuSFS v2.4.0**, dan **NoMount**.
 
 2. **Mengaktifkan `CONFIG_PSI=y` (dan menonaktifkan `CONFIG_ANDROID_SIMPLE_LMK`)**
    - Di kernel `tbyool`, `CONFIG_ANDROID_SIMPLE_LMK` memiliki dependency `depends on !PSI` sehingga `CONFIG_PSI` dimatikan.
@@ -65,7 +65,7 @@ git push -u origin main
 
 - **Backup `boot` terlebih dahulu** sebelum flashing (melalui OrangeFox/TWRP atau pastikan file `boot.img` cadangan aman).
 - Flash file zip hasil build melalui custom recovery (OrangeFox/TWRP).
-- **Migrasi Manager Root (SukiSU-Nova → BakaSU):**
-  - Kernel Anda saat ini menggunakan **SukiSU-Nova** (`ksud 3.0.0`), sedangkan branch `staging-buildout` dari `tbyool` menggunakan **BakaSU** (`Baka-SU/BakaSU`).
-  - Setelah boot dengan kernel baru, install manager **`BakaSU_v4.2.0-rc3_35285-arm64-v8a-release.apk`** (sudah ada di `d:\RedmiNote10Pro`) dan cek status root serta modul **`/data/adb/modules/nomount`**.
+- **Migrasi Manager Root (SukiSU-Nova / BakaSU → FinaSU):**
+  - Branch `staging-buildout` upstream dari `tbyool` membawa **BakaSU**, lalu diganti otomatis oleh workflow builder menjadi [**FinaSU**](https://github.com/LyraVoid/FinaSU) (`v1.8.4`) dengan patch kompatibilitas Linux 4.14, hook preinit `fs/exec.c`, dan konfigurasi `CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y`.
+  - Setelah boot dengan kernel baru, install manager resmi **FinaSU** (`FinaSU_v1.8.4_33261-release.apk` dari release `LyraVoid/FinaSU`) dan cek status root serta modul **`/data/adb/modules/nomount`**.
   - Jika terjadi kendala boot atau root tidak terdeteksi, restore kembali `boot.img` backup lewat recovery/fastboot.

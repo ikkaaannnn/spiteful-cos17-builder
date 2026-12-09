@@ -121,6 +121,26 @@ if [[ "${THINLTO}" == "false" ]]; then
     --enable LTO_NONE
 fi
 
+if [[ "${KERNEL_BRANCH}" == "staging-buildout" ]]; then
+  echo " -> Configuring FinaSU (SUSFS Inline + Dynamic Manager) and SuSFS v2.4.0..."
+  scripts/config --file "${CFG}" \
+    --enable KSU \
+    --disable KSU_HOOK_TRACEPOINT \
+    --enable KSU_HOOK_SUSFS_INLINE \
+    --enable KSU_DYNAMIC_MANAGER \
+    --enable KSU_SUSFS \
+    --enable KSU_SUSFS_SUS_PATH \
+    --enable KSU_SUSFS_SUS_MOUNT \
+    --enable KSU_SUSFS_SUS_KSTAT \
+    --enable KSU_SUSFS_SPOOF_UNAME \
+    --enable KSU_SUSFS_ENABLE_LOG \
+    --enable KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS \
+    --enable KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG \
+    --enable KSU_SUSFS_OPEN_REDIRECT \
+    --enable KSU_SUSFS_SUS_MAP \
+    --enable KSU_SUSFS_PRIORITY_UID_FILTER
+fi
+
 echo "==> Running make O=out olddefconfig..."
 make O=out olddefconfig
 
@@ -172,7 +192,11 @@ assert_cfg "CONFIG_SECURITY_SELINUX=y"
 # Root / SuSFS / NoMount on staging-buildout
 if [[ "${KERNEL_BRANCH}" == "staging-buildout" ]]; then
   assert_cfg "CONFIG_KSU=y"
+  assert_cfg "CONFIG_KSU_HOOK_SUSFS_INLINE=y"
+  assert_disabled "CONFIG_KSU_HOOK_TRACEPOINT"
+  assert_cfg "CONFIG_KSU_DYNAMIC_MANAGER=y"
   assert_cfg "CONFIG_KSU_SUSFS=y"
+  assert_cfg "CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y"
   assert_cfg "CONFIG_NOMOUNT=y"
 fi
 

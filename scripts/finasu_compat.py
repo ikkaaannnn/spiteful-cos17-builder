@@ -5,23 +5,25 @@ import pathlib
 import sys
 
 
-def _replace_once(text: str, old: str, new: str, label: str) -> str:
+def _replace_once(text: str, old: str | tuple[str, ...], new: str, label: str) -> str:
     """Replace `old` with `new` exactly once, skipping if already applied."""
     if new in text:
         print(f"   - {label}: already patched; skipping")
         return text
-    count = text.count(old)
-    if count != 1:
-        print(
-            f"ERROR: {label}: expected 1 occurrence of target, found {count}",
-            file=sys.stderr,
-        )
-        sys.exit(1)
-    print(f"   - {label}: patched")
-    return text.replace(old, new, 1)
+    candidates = (old,) if isinstance(old, str) else old
+    for cand in candidates:
+        if text.count(cand) == 1:
+            print(f"   - {label}: patched")
+            return text.replace(cand, new, 1)
+    total_found = sum(text.count(c) for c in candidates)
+    print(
+        f"ERROR: {label}: expected 1 occurrence of target, found {total_found}",
+        file=sys.stderr,
+    )
+    sys.exit(1)
 
 
-def _patch_file(path: pathlib.Path, replacements: list[tuple[str, str, str]]) -> None:
+def _patch_file(path: pathlib.Path, replacements: list[tuple[str | tuple[str, ...], str, str]]) -> None:
     """Apply ordered (old, new, label) replacements to `path`."""
     if not path.is_file():
         print(f"ERROR: {path} not found", file=sys.stderr)
@@ -873,22 +875,45 @@ def _patch_fs_and_taskwork(root: pathlib.Path) -> None:
                 "FinaSU pkg_observer.c TWA_RESUME compat",
             ),
             (
-                "static int ksu_handle_inode_event(struct fsnotify_mark *mark, u32 mask, struct inode *inode, struct inode *dir,\n"
-                "                                  const struct qstr *file_name, u32 cookie)\n"
-                "{\n"
-                "    if (!file_name)\n"
-                "        return 0;\n"
-                "    if (mask & FS_ISDIR)\n"
-                "        return 0;\n"
-                "    if (file_name->len == 13 && !memcmp(file_name->name, \"packages.list\", 13)) {\n"
-                "        pr_info(\"packages.list detected: %d\\n\", mask);\n"
-                "        ksu_defer_track_throne();\n"
-                "    }\n"
-                "    return 0;\n"
-                "}\n\n"
-                "static const struct fsnotify_ops ksu_ops = {\n"
-                "    .handle_inode_event = ksu_handle_inode_event,\n"
-                "};",
+                (
+                    "static int ksu_handle_inode_event(struct fsnotify_mark *mark, u32 mask, struct inode *inode, struct inode *dir,\n"
+                    "                                  const struct qstr *file_name, u32 cookie)\n"
+                    "{\n"
+                    "    if (!file_name)\n"
+                    "        return 0;\n"
+                    "    if (mask & FS_ISDIR)\n"
+                    "        return 0;\n"
+                    "    if (file_name->len == 13 && !memcmp(file_name->name, \"packages.list\", 13)) {\n"
+                    "        pr_info(\"packages.list detected: %d\\n\", mask);\n"
+                    "        ksu_defer_track_throne();\n"
+                    "    }\n"
+                    "    return 0;\n"
+                    "}\n\n"
+                    "static void ksu_free_mark(struct fsnotify_mark *mark)\n"
+                    "{\n"
+                    "    kfree(mark);\n"
+                    "}\n\n"
+                    "static const struct fsnotify_ops ksu_ops = {\n"
+                    "    .handle_inode_event = ksu_handle_inode_event,\n"
+                    "    .free_mark = ksu_free_mark,\n"
+                    "};",
+                    "static int ksu_handle_inode_event(struct fsnotify_mark *mark, u32 mask, struct inode *inode, struct inode *dir,\n"
+                    "                                  const struct qstr *file_name, u32 cookie)\n"
+                    "{\n"
+                    "    if (!file_name)\n"
+                    "        return 0;\n"
+                    "    if (mask & FS_ISDIR)\n"
+                    "        return 0;\n"
+                    "    if (file_name->len == 13 && !memcmp(file_name->name, \"packages.list\", 13)) {\n"
+                    "        pr_info(\"packages.list detected: %d\\n\", mask);\n"
+                    "        ksu_defer_track_throne();\n"
+                    "    }\n"
+                    "    return 0;\n"
+                    "}\n\n"
+                    "static const struct fsnotify_ops ksu_ops = {\n"
+                    "    .handle_inode_event = ksu_handle_inode_event,\n"
+                    "};",
+                ),
                 "#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 9, 0)\n"
                 "static int ksu_handle_inode_event(struct fsnotify_mark *mark, u32 mask, struct inode *inode, struct inode *dir,\n"
                 "                                  const struct qstr *file_name, u32 cookie)\n"
@@ -903,8 +928,13 @@ def _patch_fs_and_taskwork(root: pathlib.Path) -> None:
                 "    }\n"
                 "    return 0;\n"
                 "}\n\n"
+                "static void ksu_free_mark(struct fsnotify_mark *mark)\n"
+                "{\n"
+                "    kfree(mark);\n"
+                "}\n\n"
                 "static const struct fsnotify_ops ksu_ops = {\n"
                 "    .handle_inode_event = ksu_handle_inode_event,\n"
+                "    .free_mark = ksu_free_mark,\n"
                 "};\n"
                 "#else\n"
                 "static int ksu_handle_event(struct fsnotify_group *group, struct inode *inode,\n"
@@ -920,8 +950,13 @@ def _patch_fs_and_taskwork(root: pathlib.Path) -> None:
                 "    }\n"
                 "    return 0;\n"
                 "}\n\n"
+                "static void ksu_free_mark(struct fsnotify_mark *mark)\n"
+                "{\n"
+                "    kfree(mark);\n"
+                "}\n\n"
                 "static const struct fsnotify_ops ksu_ops = {\n"
                 "    .handle_event = ksu_handle_event,\n"
+                "    .free_mark = ksu_free_mark,\n"
                 "};\n"
                 "#endif",
                 "FinaSU pkg_observer.c fsnotify_ops.handle_event < 5.9 compat",

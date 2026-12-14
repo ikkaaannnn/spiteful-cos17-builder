@@ -93,13 +93,13 @@ jobs:
           git clone --depth=1 --recurse-submodules --shallow-submodules \
             -b "${KERNEL_BRANCH}" \
             https://github.com/tbyool/android_kernel_xiaomi_sm6150.git kernel
-          # Replace bundled BakaSU submodule with FinaSU (pinned to v1.8.4)
+          # Replace bundled BakaSU submodule with FinaSU (pinned to v2.0.4)
           rm -rf kernel/KernelSU kernel/drivers/kernelsu kernel/.git/modules/KernelSU
           if [ -f kernel/.gitmodules ]; then
             sed -i '/\[submodule "KernelSU"\]/,+2d' kernel/.gitmodules
           fi
-          git clone --branch v1.8.4 https://github.com/LyraVoid/FinaSU.git kernel/FinaSU
-          git -C kernel/FinaSU checkout -B master v1.8.4
+          git clone --branch v2.0.4 https://github.com/LyraVoid/FinaSU.git kernel/FinaSU
+          git -C kernel/FinaSU checkout -B master v2.0.4
           (cd kernel && bash FinaSU/kernel/setup.sh --dir "$PWD/FinaSU")
           readlink -f kernel/drivers/kernelsu
           SHORT_SHA=$(git -C kernel rev-parse --short=8 HEAD)
@@ -108,7 +108,7 @@ jobs:
           echo "SHORT_SHA=${SHORT_SHA}" >> "$GITHUB_ENV"
           echo "FINASU_SHA=${FINASU_SHA}" >> "$GITHUB_ENV"
           echo "BUILD_DATE=${BUILD_DATE}" >> "$GITHUB_ENV"
-          echo "Kernel commit: ${SHORT_SHA} (branch: ${KERNEL_BRANCH}), FinaSU: v1.8.4 (${FINASU_SHA})"
+          echo "Kernel commit: ${SHORT_SHA} (branch: ${KERNEL_BRANCH}), FinaSU: v2.0.4 (${FINASU_SHA})"
 
       - name: Download Clang toolchain
         run: |
@@ -234,7 +234,7 @@ jobs:
             echo "kernel_repo=https://github.com/tbyool/android_kernel_xiaomi_sm6150.git"
             echo "kernel_branch=${KERNEL_BRANCH}"
             echo "kernel_commit=${SHORT_SHA}"
-            echo "finasu_version=v1.8.4 (${FINASU_SHA})"
+            echo "finasu_version=v2.0.4 (${FINASU_SHA})"
             echo "kernel_release=$(cat kernel/out/include/config/kernel.release 2>/dev/null || echo unknown)"
             echo "clang_version=$("${CLANG_DIR}/bin/clang" --version | head -n 1)"
             echo "use_psi=${USE_PSI}"

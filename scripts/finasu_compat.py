@@ -95,9 +95,11 @@ def patch_exec_preinit() -> None:
                 "#ifdef CONFIG_KSU_SUSFS\n"
                 "\tif (unlikely(preinit_fd > 0))\n"
                 "\t\t(void)ksu_preinit_handle_post_execveat(&fd, &filename, &argv, &envp, &flags, &retval, &preinit_fd);\n"
+                "\tif (unlikely(is_su_session))\n"
+                "\t\t(void)ksu_handle_post_execveat_sucompat(&fd, &filename, &argv, &envp, &flags, &retval);\n"
                 "#endif\n"
                 "\tfree_bprm(bprm);",
-                "fs/exec.c preinit cleanup on execve success",
+                "fs/exec.c preinit and sucompat post-execve hooks on execve success",
             ),
             (
                 "out_unmark:\n"
@@ -789,11 +791,8 @@ def _patch_fs_and_taskwork(root: pathlib.Path) -> None:
                 "    }\n"
                 "#endif\n"
                 "}\n"
-                "#else\n"
-                "void ksu_seccomp_clear_cache(struct seccomp_filter *filter, int nr) { }\n"
-                "void ksu_seccomp_allow_cache(struct seccomp_filter *filter, int nr) { }\n"
                 "#endif",
-                "FinaSU seccomp_cache.c no-op on < 5.11 without action_cache",
+                "FinaSU seccomp_cache.c guard < 5.11 (provided by kernel/seccomp.c)",
             ),
         ],
     )
@@ -2608,6 +2607,151 @@ def _patch_selinux_legacy(root: pathlib.Path) -> None:
     )
 
 
+def _patch_seccomp_reboot_compat(root: pathlib.Path) -> None:
+    """Backport per-task __NR_reboot seccomp bypass for FinaSU on Linux < 5.11."""
+    seccomp_h = pathlib.Path("include/linux/seccomp.h")
+    seccomp_c = pathlib.Path("kernel/seccomp.c")
+    if seccomp_h.is_file():
+        print("-> Patching include/linux/seccomp.h for FinaSU __NR_reboot seccomp compat...")
+        _patch_file(
+            seccomp_h,
+            [
+                (
+                    "struct seccomp {\n"
+                    "\tint mode;\n"
+                    "\tstruct seccomp_filter *filter;\n"
+                    "\tatomic_t filter_count;\n"
+                    "};",
+                    "struct seccomp {\n"
+                    "\tint mode;\n"
+                    "\tstruct seccomp_filter *filter;\n"
+                    "\tatomic_t filter_count;\n"
+                    "#ifdef CONFIG_KSU\n"
+                    "\tbool ksu_allow_reboot;\n"
+                    "#endif\n"
+                    "};\n\n"
+                    "#ifdef CONFIG_KSU\n"
+                    "extern void ksu_seccomp_clear_cache(struct seccomp_filter *filter, int nr);\n"
+                    "extern void ksu_seccomp_allow_cache(struct seccomp_filter *filter, int nr);\n"
+                    "#endif",
+                    "include/linux/seccomp.h add ksu_allow_reboot",
+                ),
+            ],
+        )
+
+    if seccomp_c.is_file():
+        print("-> Patching kernel/seccomp.c for FinaSU __NR_reboot seccomp compat...")
+        _patch_file(
+            seccomp_c,
+            [
+                (
+                    "#include <linux/seccomp.h>",
+                    "#include <linux/seccomp.h>\n"
+                    "#ifdef CONFIG_KSU\n"
+                    "#include <linux/export.h>\n"
+                    "#endif",
+                    "kernel/seccomp.c include export.h for CONFIG_KSU",
+                ),
+                (
+                    "struct seccomp_filter {\n"
+                    "\trefcount_t usage;\n"
+                    "\tbool log;\n"
+                    "\tstruct seccomp_filter *prev;\n"
+                    "\tstruct bpf_prog *prog;\n"
+                    "};",
+                    "struct seccomp_filter {\n"
+                    "\trefcount_t usage;\n"
+                    "\tbool log;\n"
+                    "#ifdef CONFIG_KSU\n"
+                    "\tbool ksu_allow_reboot;\n"
+                    "#endif\n"
+                    "\tstruct seccomp_filter *prev;\n"
+                    "\tstruct bpf_prog *prog;\n"
+                    "};",
+                    "kernel/seccomp.c add ksu_allow_reboot to seccomp_filter",
+                ),
+                (
+                    "\trmb();\n\n"
+                    "\tfilter_ret = seccomp_run_filters(sd, &match);",
+                    "\trmb();\n\n"
+                    "#ifdef CONFIG_KSU\n"
+                    "\tif (unlikely(!in_compat_syscall() && this_syscall == __NR_reboot &&\n"
+                    "\t\t     (READ_ONCE(current->seccomp.ksu_allow_reboot) ||\n"
+                    "\t\t      (current->seccomp.filter &&\n"
+                    "\t\t       READ_ONCE(current->seccomp.filter->ksu_allow_reboot)))))\n"
+                    "\t\treturn 0;\n"
+                    "#endif\n\n"
+                    "\tfilter_ret = seccomp_run_filters(sd, &match);",
+                    "kernel/seccomp.c allow __NR_reboot for KSU-authorized tasks",
+                ),
+                (
+                    "device_initcall(seccomp_sysctl_init)\n\n"
+                    "#endif /* CONFIG_SYSCTL */",
+                    "device_initcall(seccomp_sysctl_init)\n\n"
+                    "#endif /* CONFIG_SYSCTL */\n\n"
+                    "#ifdef CONFIG_KSU\n"
+                    "void ksu_seccomp_clear_cache(struct seccomp_filter *filter, int nr)\n"
+                    "{\n"
+                    "\tif (nr != __NR_reboot)\n"
+                    "\t\treturn;\n"
+                    "\tif (!filter || filter == current->seccomp.filter)\n"
+                    "\t\tWRITE_ONCE(current->seccomp.ksu_allow_reboot, false);\n"
+                    "#ifdef CONFIG_SECCOMP_FILTER\n"
+                    "\tif (filter && filter != current->seccomp.filter)\n"
+                    "\t\tWRITE_ONCE(filter->ksu_allow_reboot, false);\n"
+                    "#endif\n"
+                    "}\n"
+                    "EXPORT_SYMBOL_GPL(ksu_seccomp_clear_cache);\n\n"
+                    "void ksu_seccomp_allow_cache(struct seccomp_filter *filter, int nr)\n"
+                    "{\n"
+                    "\tif (nr != __NR_reboot)\n"
+                    "\t\treturn;\n"
+                    "\tif (!filter || filter == current->seccomp.filter)\n"
+                    "\t\tWRITE_ONCE(current->seccomp.ksu_allow_reboot, true);\n"
+                    "#ifdef CONFIG_SECCOMP_FILTER\n"
+                    "\tif (filter && filter != current->seccomp.filter)\n"
+                    "\t\tWRITE_ONCE(filter->ksu_allow_reboot, true);\n"
+                    "#endif\n"
+                    "}\n"
+                    "EXPORT_SYMBOL_GPL(ksu_seccomp_allow_cache);\n"
+                    "#endif",
+                    "kernel/seccomp.c export ksu_seccomp_allow_cache / clear_cache",
+                ),
+            ],
+        )
+
+    _patch_file(
+        root / "hook/setuid_hook.c",
+        [
+            (
+                "    if (ksu_is_allow_uid_for_current(new_uid)) {\n"
+                "        if (current->seccomp.mode == SECCOMP_MODE_FILTER && current->seccomp.filter) {\n"
+                "            spin_lock_irq(&current->sighand->siglock);\n"
+                "            ksu_seccomp_allow_cache(current->seccomp.filter, __NR_reboot);\n"
+                "            spin_unlock_irq(&current->sighand->siglock);\n"
+                "        }\n"
+                "        return;\n"
+                "    }",
+                "    if (ksu_is_allow_uid_for_current(new_uid)) {\n"
+                "#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 11, 0)\n"
+                "        spin_lock_irq(&current->sighand->siglock);\n"
+                "        ksu_seccomp_allow_cache(current->seccomp.filter, __NR_reboot);\n"
+                "        spin_unlock_irq(&current->sighand->siglock);\n"
+                "#else\n"
+                "        if (current->seccomp.mode == SECCOMP_MODE_FILTER && current->seccomp.filter) {\n"
+                "            spin_lock_irq(&current->sighand->siglock);\n"
+                "            ksu_seccomp_allow_cache(current->seccomp.filter, __NR_reboot);\n"
+                "            spin_unlock_irq(&current->sighand->siglock);\n"
+                "        }\n"
+                "#endif\n"
+                "        return;\n"
+                "    }",
+                "FinaSU setuid_hook.c set ksu_allow_reboot even before seccomp filter attach on < 5.11",
+            ),
+        ],
+    )
+
+
 def patch_finasu() -> None:
     """Apply FinaSU Linux 4.14 compatibility and fs/exec.c preinit patches."""
     patch_exec_preinit()
@@ -2618,6 +2762,7 @@ def patch_finasu() -> None:
         return
 
     print("-> Patching FinaSU/kernel for Linux 4.14 (tbyool sm6150)...")
+    _patch_seccomp_reboot_compat(finasu_root)
     _patch_kconfig_and_core(finasu_root)
     _patch_hooks_and_headers(finasu_root)
     _patch_fs_and_taskwork(finasu_root)

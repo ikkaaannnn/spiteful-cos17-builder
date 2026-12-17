@@ -127,25 +127,64 @@ def patch_smb5_charging() -> None:
         "\tchg->system_temp_level = val->intval;\n\n"
         "\tif (!chg->use_bq_pump) {",
         "\tchg->system_temp_level = val->intval;\n"
-        "\tif (batt_temp.intval < 390 && chg->system_temp_level > 2) {\n"
-        "\t\tchg->system_temp_level = 2;\n"
-        "\t} else if (batt_temp.intval < 405 && chg->system_temp_level > 5) {\n"
-        "\t\tchg->system_temp_level = 5;\n"
-        "\t} else if (batt_temp.intval >= 435) {\n"
-        "\t\tint min_lvl = chg->thermal_levels > 1 ? chg->thermal_levels - 1 : 0;\n"
-        "\t\tif (chg->system_temp_level < min_lvl)\n"
-        "\t\t\tchg->system_temp_level = min_lvl;\n"
-        "\t} else if (batt_temp.intval >= 420) {\n"
-        "\t\tint min_lvl = min(13, chg->thermal_levels - 1);\n"
-        "\t\tif (chg->system_temp_level < min_lvl)\n"
-        "\t\t\tchg->system_temp_level = min_lvl;\n"
-        "\t} else if (batt_temp.intval >= 405) {\n"
-        "\t\tint min_lvl = min(10, chg->thermal_levels - 1);\n"
-        "\t\tif (chg->system_temp_level < min_lvl)\n"
+        "\t{\n"
+        "\t\tint max_lvl = chg->thermal_levels > 1 ? chg->thermal_levels - 1 : 0;\n"
+        "\t\tint min_lvl = 0;\n\n"
+        "\t\tif (batt_temp.intval < 390) {\n"
+        "\t\t\tmax_lvl = min(3, max_lvl);\n"
+        "\t\t} else if (batt_temp.intval < 410) {\n"
+        "\t\t\tmax_lvl = min(6, max_lvl);\n"
+        "\t\t} else if (batt_temp.intval < 425) {\n"
+        "\t\t\tmin_lvl = batt_temp.intval >= 415 ? min(7, max_lvl) : 0;\n"
+        "\t\t\tmax_lvl = min(9, max_lvl);\n"
+        "\t\t} else if (batt_temp.intval < 440) {\n"
+        "\t\t\tmin_lvl = min(10, max_lvl);\n"
+        "\t\t\tmax_lvl = min(12, max_lvl);\n"
+        "\t\t} else {\n"
+        "\t\t\tmin_lvl = min(14, max_lvl);\n"
+        "\t\t}\n\n"
+        "\t\tif (chg->system_temp_level > max_lvl)\n"
+        "\t\t\tchg->system_temp_level = max_lvl;\n"
+        "\t\telse if (chg->system_temp_level < min_lvl)\n"
         "\t\t\tchg->system_temp_level = min_lvl;\n"
         "\t}\n\n"
         "\tif (!chg->use_bq_pump) {",
-        "smb5-lib balanced warm <43.5C batt_temp-gated thermal clamp",
+        "smb5-lib balanced warm <44.0C batt_temp-gated thermal clamp",
+    )
+
+    # 3b. Report real PD/CP input current max during LN8000/BQ charge-pump mode
+    # so usb/current_max does not report MAIN_CHARGER_STOP_ICL (50mA / ~0.47W).
+    smb = replace_once(
+        smb,
+        "\trc = smblib_get_charge_param(chg, &chg->param.usb_icl, &icl_ua);\n"
+        "\tif (rc < 0)\n"
+        "\t\treturn rc;\n\n"
+        "\tif (is_override_vote_enabled_locked(chg->usb_icl_votable) &&\n"
+        "\t\t\t\t\ticl_ua < USBIN_1000MA) {\n"
+        "\t\tval->intval = USBIN_1000MA;\n"
+        "\t\treturn 0;\n"
+        "\t}\n\n"
+        "\treturn smblib_get_charge_param(chg, &chg->param.icl_stat, &val->intval);",
+        "\trc = smblib_get_charge_param(chg, &chg->param.usb_icl, &icl_ua);\n"
+        "\tif (rc < 0)\n"
+        "\t\treturn rc;\n\n"
+        "\tif (chg->use_bq_pump &&\n"
+        "\t    get_client_vote_locked(chg->usb_icl_votable, MAIN_CHG_VOTER) ==\n"
+        "\t\t\t\t\t\t\tMAIN_CHARGER_STOP_ICL) {\n"
+        "\t\tint cp_icl_ua = 0;\n\n"
+        "\t\trc = smblib_get_charge_current(chg, &cp_icl_ua);\n"
+        "\t\tif (!rc && cp_icl_ua > MAIN_CHARGER_STOP_ICL) {\n"
+        "\t\t\tval->intval = cp_icl_ua;\n"
+        "\t\t\treturn 0;\n"
+        "\t\t}\n"
+        "\t}\n\n"
+        "\tif (is_override_vote_enabled_locked(chg->usb_icl_votable) &&\n"
+        "\t\t\t\t\ticl_ua < USBIN_1000MA) {\n"
+        "\t\tval->intval = USBIN_1000MA;\n"
+        "\t\treturn 0;\n"
+        "\t}\n\n"
+        "\treturn smblib_get_charge_param(chg, &chg->param.icl_stat, &val->intval);",
+        "smb5-lib report CP/PD ICL instead of 50mA MAIN_CHARGER_STOP_ICL",
     )
 
     # 3b. Sync BQ_INPUT_SUSPEND with CHG_DISABLE so LN8000 33W charge pump stops on bypass/limit/smart-pause
@@ -536,6 +575,12 @@ def patch_pd_policy_manager() -> None:
         "#define JEITA_BYPASS_COOL_THR\t\t100\n"
         "#endif",
         "pd_policy_manager.h lower JEITA warm threshold to 44.0C",
+    )
+    pd_h = replace_once(
+        pd_h,
+        "#define MAX_THERMAL_LEVEL\t\t\t13\n",
+        "#define MAX_THERMAL_LEVEL\t\t\t14\n",
+        "pd_policy_manager.h raise MAX_THERMAL_LEVEL to 14 for <44C PPS",
     )
     pd_h_path.write_text(pd_h, encoding="utf-8")
 

@@ -19,7 +19,7 @@ Repository ini menyiapkan build otomatis via **GitHub Actions (`ubuntu-latest`)*
    - Menambahkan `device.name3=OP595DL1` (karena ColorOS 17 melaporkan `ro.product.device=OP595DL1`).
    - Menyetel `supported.versions=14-17` (karena ColorOS 17 melaporkan Android `17`).
    - Memakai `dump_boot;` + `write_boot;` + `PATCH_VBMETA_FLAG=0;` agar ramdisk boot ter-repack aman tanpa menyentuh `vbmeta`, sekaligus otomatis mem-flash `dtbo.img` saat `dtbo.img` ada di dalam arsip zip.
-   - Default `include_dtbo=true` (menyertakan `dtbo.img` hasil kompilasi kernel `tbyool` ke dalam zip AnyKernel3 untuk di-flash bersama `Image.gz` dan `dtb`; tetap dapat dimatikan lewat input `workflow_dispatch`).
+   - Default `include_dtbo=true` (menyertakan `dtbo.img` hasil kompilasi `tbyool` yang tabel charging/termal `pm6150_charger`-nya sudah diselaraskan dengan DTBO device ke dalam zip AnyKernel3; tetap dapat dimatikan lewat input `workflow_dispatch` `include_dtbo=false`).
 
 5. **Perbaikan Layar Jitter / Ghost Touch saat Charging (`gt9896` & `k6_focaltech_3658u`)**
    - **Goodix GT9896 (`gt9896`)**: Mendaftarkan `power_supply` notifier tanpa syarat saat probe (mencegah race condition ketika `battery` psy belum siap saat boot), beralih ke `power_supply_is_system_supplied()` (+ fallback `POWER_SUPPLY_STATUS_CHARGING`/`FULL`), memeriksa status tulis I2C perintah `0x4160` (`0x06`/`0x07`) dengan retry, menyinkronkan ulang mode charger setelah `goodix_send_config()` & `goodix_ts_stage2_init()` pasca-boot agar tidak tertimpa saat reboot, serta memaksa sinkronisasi ulang saat layar menyala (`goodix_ts_resume`).
@@ -31,17 +31,17 @@ Repository ini menyiapkan build otomatis via **GitHub Actions (`ubuntu-latest`)*
    - **Scheduler, Devfreq & Network**: Membuang margin ganda `1.25x` di `map_util_freq`, menyetel `schedutil` `rate_limit_us` ke `4000` µs, `response_time_ms` cluster Little `1.25x` lebih tenang (menahan lonjakan `1.80 GHz`/`2.30 GHz` yang tidak perlu), menaikkan bobot biaya OPP puncak Little (`1708800`/`1804800`) di EAS `sdmmagpie.dtsi`, pembulatan OPP terdekat (`< 45%` ke OPP bawah), membatasi plafon `iowait_boost` ke `37.5%`, menyetel `DEVFREQ_BOOST` hemat daya (`24 ms` input / `200 ms` wake / `1355` MB/s DDR-LLCC), mengaktifkan `CONFIG_NET_SCH_FQ` untuk mendampingi `BBRPlus`, serta membatasi cpuset background (`CPUSET_BG` / `CPUSET_SYSTEM_BG`) ke core hemat daya `2-3`.
    - **GPU & Thermal Trip Points (LMH-DCVS & `step_wise` Aktif di `sweet`)**: Menyetel `qcom,idle-timeout` Adreno 618 ke `48` ms, menambahkan cooling-map progresif (`< THERMAL_MAX_LIMIT` agar `cpu_cooling` memanggil `lmh_set_max_limit` alih-alih melewati penskalaan frekuensi) langsung ke zona aktif `cpu-0-max-step` dan `cpu-1-max-step` di `64°C` (hyst `3°C`, polling `250 ms`), `gpuss-max-step` di `58°C` (hyst `3°C`), serta zona darurat per-core di `74°C` (hyst `4°C`) — mengatasi `quiet-therm-step` yang dinonaktifkan oleh DTBO bawaan `sweet`.
    - **Thermal Clamp & Kontrol Suhu Charging (`smb5-lib.c`, `step-chg-jeita.c`, `pd_policy_manager`)**:
-     - Menjaga fast charging penuh di bawah `39.0°C` dan membatasi pengisian secara progresif saat baterai menghangat (`>= 40.5°C` min level `10` / `<= 2.0 A`, `>= 42.0°C` min level `13` / `<= 1.0 A`, `>= 43.5°C` level maks `300 mA` trickle) di `smb5-lib.c`, serta menyelaraskan tabel arus termal level `10..15` (`main`, `icl`, `dcp`, `qc2`, `qc3`, `pd`, `pps`) di overlay DTBO `sweet-sdmmagpie.dtsi` (`dtbo.img`).
+     - Menjaga fast charging penuh di bawah `39.0°C` dan membatasi pengisian secara progresif saat baterai menghangat (`>= 41.5°C` min level `7`, `>= 42.5°C` min level `10`, `>= 44.0°C` min level `14`) di `smb5-lib.c`, sementara tabel arus termal `pm6150_charger` di `sweet-sdmmagpie.dtsi` dibiarkan sama persis dengan DTBO bawaan device (level `10..15` stock).
      - Menyetel ambang batas panas charge pump 33W (`JEITA_WARM_THR` / `JEITA_BYPASS_WARM_THR`) ke `44.0°C` (aktif kembali di `42.0°C`, stok `48.0°C`) dan mempertahankan batas handoff `capacity > 90%` di `pd_policy_manager`.
      - Menambahkan pembatasan arus pengisian bertahap di tingkat kernel pada `step-chg-jeita.c` (`>= 40.0°C` maks `3.5 A`, `>= 41.5°C` maks `2.2 A`, `>= 42.5°C` maks `1.2 A`, `>= 43.5°C` maks `0.6 A`) untuk mencegah panas pengisian menambah beban suhu saat gaming/screen-cast.
-   - **Proteksi Overcharge (`step-chg-jeita.c`, `OVERCHARGE_VOTER`)**:
-     - Memutus pengisian daya otomatis (`CHG_DISABLE` + `CP_DISABLE`) saat mencapai `100%` atau tegangan `>= 4.46 V` dengan hysteresis `5%` (baru mengisi kembali saat turun ke `95%` dan `< 4.40 V`), sambil menjaga suplai daya sistem lewat USB.
-     - Menurunkan float voltage ke `4.35 V` saat baterai panas (`>= 43.5°C`) serta membatasi plafon float voltage di `4.45 V`.
-     - Mendukung batas kapasitas kustom (misalnya `80%`) lewat `/sys/module/step_chg_jeita/parameters/charge_limit` (rentang `50..100`, default `100`).
+   - **Proteksi Batas Pengisian Kustom (`step-chg-jeita.c`, `OVERCHARGE_VOTER`)**:
+     - Mendukung batas kapasitas kustom (misalnya `80%`) lewat `/sys/module/step_chg_jeita/parameters/charge_limit` (rentang `50..100`, default `100`) dengan hysteresis `5%` (`limit - 5`).
+     - Pada default `charge_limit=100` (tanpa cutoff dini `4.46 V` / `100%`), terminasi penuh diserahkan ke loop CV hardware PMIC agar tidak memicu status `NOT_CHARGING` / peringatan "unable to charge" saat USB masih terhubung.
+     - Menurunkan float voltage ke `4.35 V` saat baterai panas (`>= 44.0°C`, selaras `JEITA_WARM_THR`) serta membatasi plafon float voltage di `4.47 V` (selaras `qcom,fv-max-uv` / `qcom,ffc-max-voltage-uv` di DTBO device).
    - **Dukungan Smart Charging, Custom Charging Limit & Bypass Charging dengan Threshold ColorOS 17 (`smb5-lib.c`, `qpnp-smb5.c`, `step-chg-jeita.c`)**:
-     - Menyediakan bridge sysfs `/sys/class/oplus_chg/battery/{mmi_charging_enable,stop_charging_enable,cool_down,bcc_current}` (dengan skala `cool_down` terkalibrasi: `<= 10` tanpa clamp, `11..20 -> 3.0 A`, `> 20 -> 2.0 A`) yang terhubung langsung ke votable `CHG_DISABLE`, `CP_DISABLE`, dan `FCC`.
+     - Menyediakan bridge sysfs `/sys/class/oplus_chg/battery/{mmi_charging_enable,stop_charging_enable,cool_down,bcc_current}` (validasi `0/1` untuk toggle stop/enable, `cool_down` `0..100` dengan `<= 10` tanpa clamp, `11..20 -> 3.0 A`, `> 20 -> 2.0 A`, serta `bcc_current` mengabaikan nilai sentinel `< 500` dan membatasi maks `6000 mA` agar tidak memaksa clamp `500 mA` atau overflow) yang terhubung ke votable `CHG_DISABLE`, `CP_DISABLE`, dan `FCC`.
      - Menyediakan kontrol **Bypass Charging dengan Threshold** di `/sys/class/oplus_chg/battery/{bypass_chg_enable,bypass_threshold,bypass_status}` (`0` = off, `1` = one-shot auto-off saat kabel dicabut seperti UI ColorOS, `2` = persisten; threshold `20..100%`, default `80%`, hysteresis `2%`) menggunakan `BYPASS_CHG_VOTER` agar suplai daya langsung ke sistem tanpa mengisi baterai begitu threshold tercapai.
-     - Menyinkronkan `POWER_SUPPLY_PROP_BQ_INPUT_SUSPEND` dengan `chg_disable_votable` dan memicu `power_supply_changed(batt_psy)` pada toggle `CHARGING_ENABLED`, sehingga charge pump 33W LN8000 maupun SMB5 ikut berhenti mengisi saat fitur Smart Charging, Custom Charging Limit, atau Bypass Charging aktif.
+     - Menyinkronkan `POWER_SUPPLY_PROP_BQ_INPUT_SUSPEND` hanya dengan voter jeda eksplisit (`OPLUS_MMI_VOTER`, `OPLUS_STOP_VOTER`, `OVERCHARGE_VOTER`, `BYPASS_CHG_VOTER`, `USER_VOTER`) dan memicu `power_supply_changed(batt_psy)` pada toggle `CHARGING_ENABLED`, sehingga charge pump 33W LN8000 berhenti saat fitur Smart Charging, Custom Limit `< 100%`, atau Bypass aktif tanpa ikut mematikan CP pada vote normal PMIC/JEITA/thermal.
 
 ---
 
@@ -57,7 +57,7 @@ git push -u origin main
 ```
 
 3. Setelah `git push`, workflow **`Build Spiteful Kernel for ColorOS 17`** akan otomatis berjalan (atau buka tab **Actions** → **Build Spiteful Kernel for ColorOS 17** → **Run workflow** untuk memilih opsi seperti `toolchain`, `use_psi`, `include_dtbo`, atau `create_release`).
-4. Setelah selesai (~8–12 menit), download artifact **`Seijaku_v2.0_Hyoga_sweet_...zip`** dari halaman run GitHub Actions.
+4. Setelah selesai (~8–12 menit), download artifact **`Shizuka_sweet_...zip`** (nama kernel: **`しずか`**) dari halaman run GitHub Actions.
 
 ---
 

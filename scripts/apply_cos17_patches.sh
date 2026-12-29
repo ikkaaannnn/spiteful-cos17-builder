@@ -7,7 +7,7 @@ set -euo pipefail
 
 USE_PSI="${USE_PSI:-true}"
 ZRAM_LZ4_DEFAULT="${ZRAM_LZ4_DEFAULT:-true}"
-LOCALVERSION_TAG="${LOCALVERSION_TAG:--Seijaku-v2.0-Hyoga}"
+LOCALVERSION_TAG="${LOCALVERSION_TAG:--しずか}"
 THINLTO="${THINLTO:-true}"
 KERNEL_BRANCH="${KERNEL_BRANCH:-staging-buildout}"
 
@@ -23,7 +23,7 @@ fi
 
 echo "==> Applying ColorOS 17 compatibility config adjustments..."
 
-# Preserve Stock/VantomKernel encryption & F2FS statfs support, keep uname -r free of '/',
+# Preserve encryption & F2FS statfs support, keep uname -r free of '/',
 # enable tickless idle (NO_HZ_IDLE) for deep C2 rail-pc sleep, RCU NOCB offload,
 # keep background foreground-services on Little cores (0-5) while top-app keeps 0-7,
 # and enable minimal tracefs + gpu_mem_total tracing (heavy tracers disabled).
@@ -86,9 +86,6 @@ scripts/config --file "${CFG}" \
   --disable KPROBE_EVENTS \
   --disable UPROBE_EVENTS \
   --disable FTRACE_STARTUP_TEST
-
-# Disable LOCALVERSION_AUTO/SHA if desired? Keep upstream behavior unless overridden,
-# LOCALVERSION tag still identifies the COS17 build clearly.
 
 if [[ "${USE_PSI}" == "true" ]]; then
   echo " -> Enabling CONFIG_PSI and disabling CONFIG_ANDROID_SIMPLE_LMK (depends on !PSI)"
@@ -188,6 +185,18 @@ assert_cfg "CONFIG_BPF_SYSCALL=y"
 assert_cfg "CONFIG_CGROUP_BPF=y"
 assert_cfg "CONFIG_USERFAULTFD=y"
 assert_cfg "CONFIG_SECURITY_SELINUX=y"
+
+# Battery, fuel gauge, charge pump, DS28E16 auth, and USB PD stack matching current sweet ROM
+assert_cfg "CONFIG_OF_BATTERYDATA=y"
+assert_cfg "CONFIG_K6_CHARGE=y"
+assert_cfg "CONFIG_QPNP_QG=y"
+assert_cfg "CONFIG_QPNP_SMB5=y"
+assert_cfg "CONFIG_BATT_VERIFY_BY_DS28E16=y"
+assert_cfg "CONFIG_BQ2597X_CHARGE_PUMP=y"
+assert_cfg "CONFIG_CHARGER_LN8000=y"
+assert_cfg "CONFIG_USB_PD=y"
+assert_cfg "CONFIG_USB_PD_POLICY=y"
+assert_cfg "CONFIG_QPNP_USB_PDPHY=y"
 
 # Root / SuSFS / NoMount on staging-buildout
 if [[ "${KERNEL_BRANCH}" == "staging-buildout" ]]; then

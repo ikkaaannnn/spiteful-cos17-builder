@@ -26,7 +26,7 @@ on:
         default: true
         type: boolean
       include_dtbo:
-        description: "Include dtbo.img inside AnyKernel3 zip (false preserves stock ColorOS 17 dtbo)"
+        description: "Include dtbo.img inside AnyKernel3 zip (false preserves current ROM dtbo)"
         required: true
         default: true
         type: boolean
@@ -56,9 +56,9 @@ jobs:
       THINLTO: ${{ inputs.thinlto != '' && inputs.thinlto || 'true' }}
       CREATE_RELEASE: ${{ inputs.create_release != '' && inputs.create_release || 'false' }}
       ZRAM_LZ4_DEFAULT: "true"
-      LOCALVERSION_TAG: "-Seijaku-v2.0-Hyoga"
-      KBUILD_BUILD_USER: "sakana"
-      KBUILD_BUILD_HOST: "shinkai"
+      LOCALVERSION_TAG: "-しずか"
+      KBUILD_BUILD_USER: "shizuka"
+      KBUILD_BUILD_HOST: "sweet"
       ARCH: "arm64"
       SUBARCH: "arm64"
       CROSS_COMPILE: "aarch64-linux-gnu-"
@@ -207,11 +207,11 @@ jobs:
           find AnyKernel3 -type f -name "*.sh" -exec sed -i '1s|^#!/sbin/sh|#!/system/bin/sh|' {} + || true
 
           if [ "${KERNEL_BRANCH}" = "staging-buildout" ]; then
-            KSTR="Seijaku-v2.0-Hyoga (tbyool ${SHORT_SHA} | FinaSU + SuSFS v2.4.0 + NoMount)"
-            ZIP_NAME="Seijaku_v2.0_Hyoga_sweet_FinaSU_SuSFS_NoMount_${BUILD_DATE}_${SHORT_SHA}.zip"
+            KSTR="しずか (tbyool ${SHORT_SHA} | FinaSU + SuSFS v2.4.0 + NoMount)"
+            ZIP_NAME="Shizuka_sweet_FinaSU_SuSFS_NoMount_${BUILD_DATE}_${SHORT_SHA}.zip"
           else
-            KSTR="Seijaku-v2.0-Hyoga (tbyool ${KERNEL_BRANCH} ${SHORT_SHA})"
-            ZIP_NAME="Seijaku_v2.0_Hyoga_sweet_${KERNEL_BRANCH//\//_}_${BUILD_DATE}_${SHORT_SHA}.zip"
+            KSTR="しずか (tbyool ${KERNEL_BRANCH} ${SHORT_SHA})"
+            ZIP_NAME="Shizuka_sweet_${KERNEL_BRANCH//\//_}_${BUILD_DATE}_${SHORT_SHA}.zip"
           fi
 
           cp "${GITHUB_WORKSPACE}/anykernel/anykernel.sh" AnyKernel3/anykernel.sh
@@ -267,8 +267,8 @@ jobs:
         if: ${{ env.CREATE_RELEASE == 'true' }}
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: seijaku-v2.0-hyoga-${{ env.BUILD_DATE }}-${{ env.SHORT_SHA }}
-          name: Seijaku v2.0 Hyoga (${{ env.SHORT_SHA }})
+          tag_name: shizuka-${{ env.BUILD_DATE }}-${{ env.SHORT_SHA }}
+          name: しずか (${{ env.SHORT_SHA }})
           body_path: release_out/build_info.txt
           files: |
             release_out/${{ env.ZIP_NAME }}

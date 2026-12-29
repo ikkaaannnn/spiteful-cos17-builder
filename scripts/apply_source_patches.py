@@ -28,24 +28,6 @@ def replace_once(text: str, old: str, new: str, label: str) -> str:
     return text.replace(old, new, 1)
 
 
-def replace_optional(text: str, old: str, new: str, label: str) -> str:
-    """Replace `old` with `new` if `old` is present, skipping gracefully if not found."""
-    if new in text:
-        print(f"   - {label}: already patched; skipping")
-        return text
-    if old not in text:
-        print(f"   - {label}: target pattern not present in source; skipping")
-        return text
-    count = text.count(old)
-    if count == 1:
-        print(f"   - {label}: patched")
-        return text.replace(old, new, 1)
-    print(
-        f"   - {label}: expected 1 occurrence, found {count}; skipping optional patch"
-    )
-    return text
-
-
 def patch_zram_sysctl() -> None:
     """Add missing {} sentinel terminator to zram_sysctl_table in zram_drv.c."""
     zram_path = pathlib.Path("drivers/block/zram/zram_drv.c")
@@ -121,13 +103,14 @@ def patch_smb5_charging() -> None:
     )
 
     # 3. Battery-temperature-gated thermal clamp in smblib_set_prop_system_temp_level
-    # Keeps full fast charge below 39.0C while smoothly clamping >=40.5C so gaming/casting stays cool.
+    # Keeps full fast charge below 39.0C while smoothly clamping >=41.5C / >=42.5C / >=44.0C.
+    # Ignore out-of-range sensor readings so real fault handling is not masked.
     smb = replace_once(
         smb,
         "\tchg->system_temp_level = val->intval;\n\n"
         "\tif (!chg->use_bq_pump) {",
         "\tchg->system_temp_level = val->intval;\n"
-        "\t{\n"
+        "\tif (batt_temp.intval > -200 && batt_temp.intval < 700) {\n"
         "\t\tint max_lvl = chg->thermal_levels > 1 ? chg->thermal_levels - 1 : 0;\n"
         "\t\tint min_lvl = 0;\n\n"
         "\t\tif (batt_temp.intval < 390) {\n"
@@ -187,7 +170,8 @@ def patch_smb5_charging() -> None:
         "smb5-lib report CP/PD ICL instead of 50mA MAIN_CHARGER_STOP_ICL",
     )
 
-    # 3b. Sync BQ_INPUT_SUSPEND with CHG_DISABLE so LN8000 33W charge pump stops on bypass/limit/smart-pause
+    # 3c. Sync BQ_INPUT_SUSPEND only with explicit pause/limit/bypass/user voters
+    # so normal PMIC/JEITA/thermal/handshake CHG_DISABLE votes never falsely trip CP suspend.
     smb = replace_once(
         smb,
         "int smblib_get_prop_battery_bq_input_suspend(struct smb_charger *chg,\n"
@@ -196,15 +180,24 @@ def patch_smb5_charging() -> None:
         "\tval->intval = chg->bq_input_suspend;\n"
         "\treturn 0;\n"
         "}",
+        "static bool cos17_is_explicit_chg_pause(struct votable *chg_disable_votable)\n"
+        "{\n"
+        "\tif (!chg_disable_votable)\n"
+        "\t\treturn false;\n\n"
+        "\treturn is_client_vote_enabled(chg_disable_votable, \"OPLUS_MMI_VOTER\") ||\n"
+        "\t       is_client_vote_enabled(chg_disable_votable, \"OPLUS_STOP_VOTER\") ||\n"
+        "\t       is_client_vote_enabled(chg_disable_votable, \"OVERCHARGE_VOTER\") ||\n"
+        "\t       is_client_vote_enabled(chg_disable_votable, \"BYPASS_CHG_VOTER\") ||\n"
+        "\t       is_client_vote_enabled(chg_disable_votable, \"USER_VOTER\");\n"
+        "}\n\n"
         "int smblib_get_prop_battery_bq_input_suspend(struct smb_charger *chg,\n"
         "\t\t\t\t\tunion power_supply_propval *val)\n"
         "{\n"
         "\tval->intval = chg->bq_input_suspend ||\n"
-        "\t\t(chg->chg_disable_votable &&\n"
-        "\t\t get_effective_result(chg->chg_disable_votable));\n"
+        "\t\tcos17_is_explicit_chg_pause(chg->chg_disable_votable);\n"
         "\treturn 0;\n"
         "}",
-        "smb5-lib sync bq_input_suspend with chg_disable_votable",
+        "smb5-lib sync bq_input_suspend only with explicit pause voters",
     )
 
     # 4. /sys/kernel/fast_charge/force_fast_charge sysfs interface
@@ -293,8 +286,8 @@ def patch_smb5_charging() -> None:
             "\t\tstruct device_attribute *attr, const char *buf, size_t count)\n"
             "{\n"
             "\tint val;\n\n"
-            "\tif (kstrtoint(buf, 10, &val) == 0) {\n"
-            "\t\toplus_mmi_charging_enable = !!val;\n"
+            "\tif (kstrtoint(buf, 10, &val) == 0 && (val == 0 || val == 1)) {\n"
+            "\t\toplus_mmi_charging_enable = val;\n"
             '\t\tcos17_vote_chg_stop("OPLUS_MMI_VOTER", !oplus_mmi_charging_enable);\n'
             "\t}\n"
             "\treturn count;\n"
@@ -310,8 +303,8 @@ def patch_smb5_charging() -> None:
             "\t\tstruct device_attribute *attr, const char *buf, size_t count)\n"
             "{\n"
             "\tint val;\n\n"
-            "\tif (kstrtoint(buf, 10, &val) == 0) {\n"
-            "\t\toplus_stop_charging_enable = !!val;\n"
+            "\tif (kstrtoint(buf, 10, &val) == 0 && (val == 0 || val == 1)) {\n"
+            "\t\toplus_stop_charging_enable = val;\n"
             '\t\tcos17_vote_chg_stop("OPLUS_STOP_VOTER", !!oplus_stop_charging_enable);\n'
             "\t}\n"
             "\treturn count;\n"
@@ -327,7 +320,7 @@ def patch_smb5_charging() -> None:
             "\t\tstruct device_attribute *attr, const char *buf, size_t count)\n"
             "{\n"
             "\tint val;\n\n"
-            "\tif (kstrtoint(buf, 10, &val) == 0 && val >= 0) {\n"
+            "\tif (kstrtoint(buf, 10, &val) == 0 && val >= 0 && val <= 100) {\n"
             '\t\tstruct votable *fcc = find_votable("FCC");\n\n'
             "\t\toplus_cool_down = val;\n"
             "\t\tif (fcc) {\n"
@@ -354,14 +347,16 @@ def patch_smb5_charging() -> None:
             "\tint val;\n\n"
             "\tif (kstrtoint(buf, 10, &val) == 0 && val >= 0) {\n"
             '\t\tstruct votable *fcc = find_votable("FCC");\n\n'
-            "\t\toplus_bcc_current = val;\n"
-            "\t\tif (fcc) {\n"
-            "\t\t\tif (val == 0) {\n"
+            "\t\tif (val < 500) {\n"
+            "\t\t\t/* Clear voter on 0 and ignore small non-mA sentinel writes instead of throttling to 500mA */\n"
+            "\t\t\toplus_bcc_current = 0;\n"
+            "\t\t\tif (fcc)\n"
             '\t\t\t\tvote(fcc, "OPLUS_BCC_VOTER", false, 0);\n'
-            "\t\t\t} else {\n"
-            "\t\t\t\tint ua = (val < 500 ? 500 : val) * 1000;\n"
-            '\t\t\t\tvote(fcc, "OPLUS_BCC_VOTER", true, ua);\n'
-            "\t\t\t}\n"
+            "\t\t} else {\n"
+            "\t\t\tint ma = val > 6000 ? 6000 : val;\n\n"
+            "\t\t\toplus_bcc_current = ma;\n"
+            "\t\t\tif (fcc)\n"
+            '\t\t\t\tvote(fcc, "OPLUS_BCC_VOTER", true, ma * 1000);\n'
             "\t\t}\n"
             "\t\tcos17_notify_batt_psy();\n"
             "\t}\n"
@@ -464,7 +459,8 @@ def patch_smb5_charging() -> None:
         "\t\tbreak;",
         "\tcase POWER_SUPPLY_PROP_CHARGING_ENABLED:\n"
         "\t\tvote(chg->chg_disable_votable, USER_VOTER, !!!val->intval, 0);\n"
-        "\t\tpower_supply_changed(chg->batt_psy);\n"
+        "\t\tif (chg->batt_psy)\n"
+        "\t\t\tpower_supply_changed(chg->batt_psy);\n"
         "\t\tbreak;",
         "qpnp-smb5 notify batt_psy on charging_enabled change",
     )
@@ -1140,7 +1136,7 @@ def patch_device_kernel_bugs() -> None:
         psy = psy_path.read_text(encoding="utf-8")
         psy_patched = re.sub(
             r'dev_err\s*\(\s*&psy->dev\s*,\s*"driver failed to report [`\']%s[\`] property: %d\\n"\s*,\s*power_supply_property_name\(psp\)\s*,\s*ret\s*\);',
-            'if (psp == POWER_SUPPLY_PROP_HEALTH) return sprintf(buf, "%s\\n", "Good");\n\t\tdev_dbg(&psy->dev, "driver failed to report `%s\' property: %d\\n", power_supply_property_name(psp), ret);',
+            'if (psp == POWER_SUPPLY_PROP_HEALTH && psy->desc && psy->desc->name && !strcmp(psy->desc->name, "main")) return sprintf(buf, "%s\\n", "Good");\n\t\tdev_dbg(&psy->dev, "driver failed to report `%s\' property: %d\\n", power_supply_property_name(psp), ret);',
             psy,
         )
         if psy_patched != psy:
@@ -1171,14 +1167,6 @@ def patch_device_kernel_bugs() -> None:
         if "i2c error :" in i2c_text:
             i2c_patched = re.sub(
                 r'(dev_err|GENI_SE_ERR|dev_info)\s*\(([^,]+,\s*"[^"]*i2c error :[^"]*")',
-                r'dev_dbg(\2',
-                i2c_text,
-            )
-            if i2c_patched != i2c_text:
-                i2c_file.write_text(i2c_patched, encoding="utf-8")
-                print(f"   - Patched {i2c_file} (i2c error log to dev_dbg)")
-            i2c_patched = re.sub(
-                r'(dev_err|GENI_SE_ERR)\s*\(([^,]+,\s*"[^"]*i2c error :[^"]*")',
                 r'dev_dbg(\2',
                 i2c_text,
             )
@@ -2120,21 +2108,24 @@ def patch_step_chg_jeita() -> None:
         "step-chg-jeita progressive cool-charging FCC cap",
     )
 
-    # 3. Warm float-voltage derating (<=4.35V >=43.5C) and 4.45V ceiling
+    # 3. Warm float-voltage derating (<=4.35V >=44.0C, aligned with JEITA_WARM_THR) and 4.47V FFC ceiling
+    # matching device DTBO (qcom,fv-max-uv / qcom,ffc-max-voltage-uv = 4470000).
     step = replace_once(
         step,
         "set_jeita_fv:\n"
         "\tvote(chip->fv_votable, JEITA_VOTER, fv_uv ? true : false, fv_uv);",
         "set_jeita_fv:\n"
-        "\tif (temp >= 435 && (fv_uv == 0 || fv_uv > 4350000))\n"
+        "\tif (temp >= 440 && (fv_uv == 0 || fv_uv > 4350000))\n"
         "\t\tfv_uv = 4350000;\n"
-        "\telse if (fv_uv > 4450000)\n"
-        "\t\tfv_uv = 4450000;\n"
-        "\tvote(chip->fv_votable, JEITA_VOTER, fv_uv ? true : false, fv_uv);",
-        "step-chg-jeita warm float-voltage derating and 4.45V cap",
+        "\telse if (fv_uv > 4470000)\n"
+        "\t\tfv_uv = 4470000;\n"
+        "\tif (chip->fv_votable)\n"
+        "\t\tvote(chip->fv_votable, JEITA_VOTER, fv_uv ? true : false, fv_uv);",
+        "step-chg-jeita warm float-voltage derating and 4.47V FFC cap",
     )
 
-    # 4. Overcharge & threshold bypass charging helper right before status_change_work()
+    # 4. Custom charge_limit (<100%) & threshold bypass charging helper right before status_change_work()
+    # Avoid premature 4.46V or 100% hard cutoffs so PMIC CV termination handles full charges normally.
     step = replace_once(
         step,
         "\treturn rc;\n"
@@ -2147,7 +2138,7 @@ def patch_step_chg_jeita() -> None:
         "\tstruct votable *chg_disable_votable = find_votable(\"CHG_DISABLE\");\n"
         "\tstruct votable *cp_disable_votable = find_votable(\"CP_DISABLE\");\n"
         "\tunion power_supply_propval prop = {0, };\n"
-        "\tint soc, vbat_uv = 0, limit = charge_limit;\n"
+        "\tint soc, limit = charge_limit;\n"
         "\tbool usb_present;\n"
         "\n"
         "\tusb_present = is_usb_available(chip) &&\n"
@@ -2167,17 +2158,15 @@ def patch_step_chg_jeita() -> None:
         "\t\t    POWER_SUPPLY_PROP_CAPACITY, &prop) < 0)\n"
         "\t\treturn;\n"
         "\tsoc = prop.intval;\n"
+        "\tif (soc < 0 || soc > 100)\n"
+        "\t\treturn;\n"
         "\n"
-        "\tif (power_supply_get_property(chip->bms_psy,\n"
-        "\t\t    POWER_SUPPLY_PROP_VOLTAGE_NOW, &prop) == 0)\n"
-        "\t\tvbat_uv = prop.intval;\n"
-        "\n"
-        "\tif (limit < 50 || limit > 100) {\n"
+        "\tif (limit < 50 || limit >= 100) {\n"
         "\t\tovercharge_cut = false;\n"
         "\t} else {\n"
-        "\t\tif (soc >= limit || vbat_uv >= 4460000)\n"
+        "\t\tif (soc >= limit)\n"
         "\t\t\tovercharge_cut = true;\n"
-        "\t\telse if (overcharge_cut && soc <= (limit - 5) && vbat_uv < 4400000)\n"
+        "\t\telse if (overcharge_cut && soc <= (limit - 5))\n"
         "\t\t\tovercharge_cut = false;\n"
         "\t}\n"
         "\n"
@@ -2234,96 +2223,13 @@ def patch_step_chg_jeita() -> None:
     step_path.write_text(step, encoding="utf-8")
 
 
-def patch_sweet_dtbo() -> None:
-    """Tune sweet DTBO overlay (sweet-sdmmagpie.dtsi) warm charging mitigation tables."""
-    sweet_dtsi_path = pathlib.Path("arch/arm64/boot/dts/qcom/xiaomi/sweet/sweet-sdmmagpie.dtsi")
-    if not sweet_dtsi_path.is_file():
-        print("   - sweet-sdmmagpie.dtsi not found; skipping DTBO tuning")
-        return
-
-    print("-> Patching arch/arm64/boot/dts/qcom/xiaomi/sweet/sweet-sdmmagpie.dtsi (dtbo.img)...")
-    dtsi = sweet_dtsi_path.read_text(encoding="utf-8")
-
-    # Align pm6150_charger thermal mitigation levels 10..15 (>=40.5C..>=43.5C) across
-    # all charging modes (main, icl, dcp, qc2, qc3-normal, qc3-cp, pd-base, pps-cp)
-    # while leaving levels 0..9 (<40.5C full-speed charging) completely stock.
-    dtsi = replace_once(
-        dtsi,
-        "\tqcom,thermal-mitigation = <6000000 5000000 4500000 4000000 3500000 3000000 2900000\n"
-        "\t\t\t\t   2800000 2600000 2400000 2200000 2000000 1800000 1500000\n"
-        "\t\t\t\t   1000000 500000>;\n"
-        "\tqcom,thermal-mitigation-icl\n"
-        "\t\t\t\t = <3000000 3000000 3000000 2400000 2200000 2100000 2000000\n"
-        "\t\t\t\t   2000000 2000000 1900000 1800000 1600000 1500000 1300000\n"
-        "\t\t\t\t   1300000 750000>;\n"
-        "\tqcom,thermal-mitigation-dcp\n"
-        "\t\t\t\t= <1800000 1800000 1800000 1800000 1800000 1800000 1800000\n"
-        "\t\t\t\t   1800000 1800000 1700000 1600000 1400000 1200000 1100000\n"
-        "\t\t\t\t   1100000 1000000>;\n"
-        "\tqcom,thermal-mitigation-qc2\n"
-        "\t\t\t\t= <1500000 1500000 1500000 1500000 1450000 1400000 1350000\n"
-        "\t\t\t\t   1300000 1150000 1100000 1000000 900000 850000 750000\n"
-        "\t\t\t\t   650000 500000>;\n"
-        "\tqcom,thermal-fcc-qc3-normal\n"
-        "\t\t\t\t= <6000000 5000000 4500000 4000000 3500000 3000000 2900000\n"
-        "\t\t\t\t   2800000 2700000 2600000 2400000 2200000 2000000 2000000\n"
-        "\t\t\t\t   750000 700000>;\n"
-        "\tqcom,thermal-fcc-qc3-cp\n"
-        "\t\t\t\t= <6000000 5000000 4500000 4000000 3500000 3300000 3200000\n"
-        "\t\t\t\t   3100000 3000000 2800000 2600000 2400000 2200000 2000000\n"
-        "\t\t\t\t   2000000 200000>;\n"
-        "\tqcom,thermal-mitigation-pd-base\n"
-        "\t\t\t\t= <6000000 5000000 4500000 4000000 3400000 3300000 3200000\n"
-        "\t\t\t\t   3100000 3000000 2800000 2600000 2400000 2200000 2000000\n"
-        "\t\t\t\t   1000000 700000>;\n"
-        "\tqcom,thermal-fcc-pps-cp\n"
-        "\t\t\t\t= <6000000 5500000 5000000 4500000 4100000 3900000 3500000\n"
-        "\t\t\t\t   3200000 3100000 2800000 2600000 2400000 2200000 2000000\n"
-        "\t\t\t\t   1000000 700000>;",
-        "\tqcom,thermal-mitigation = <6000000 5000000 4500000 4000000 3500000 3000000 2900000\n"
-        "\t\t\t\t   2800000 2600000 2400000 2000000 1600000 1300000 1000000\n"
-        "\t\t\t\t   600000 300000>;\n"
-        "\tqcom,thermal-mitigation-icl\n"
-        "\t\t\t\t = <3000000 3000000 3000000 2400000 2200000 2100000 2000000\n"
-        "\t\t\t\t   2000000 2000000 1900000 1600000 1400000 1200000 1000000\n"
-        "\t\t\t\t   750000 500000>;\n"
-        "\tqcom,thermal-mitigation-dcp\n"
-        "\t\t\t\t= <1800000 1800000 1800000 1800000 1800000 1800000 1800000\n"
-        "\t\t\t\t   1800000 1800000 1700000 1400000 1200000 1000000 800000\n"
-        "\t\t\t\t   600000 400000>;\n"
-        "\tqcom,thermal-mitigation-qc2\n"
-        "\t\t\t\t= <1500000 1500000 1500000 1500000 1450000 1400000 1350000\n"
-        "\t\t\t\t   1300000 1150000 1100000 1000000 850000 700000 600000\n"
-        "\t\t\t\t   500000 300000>;\n"
-        "\tqcom,thermal-fcc-qc3-normal\n"
-        "\t\t\t\t= <6000000 5000000 4500000 4000000 3500000 3000000 2900000\n"
-        "\t\t\t\t   2800000 2700000 2600000 2000000 1600000 1300000 1000000\n"
-        "\t\t\t\t   600000 300000>;\n"
-        "\tqcom,thermal-fcc-qc3-cp\n"
-        "\t\t\t\t= <6000000 5000000 4500000 4000000 3500000 3300000 3200000\n"
-        "\t\t\t\t   3100000 3000000 2800000 2000000 1600000 1200000 900000\n"
-        "\t\t\t\t   500000 200000>;\n"
-        "\tqcom,thermal-mitigation-pd-base\n"
-        "\t\t\t\t= <6000000 5000000 4500000 4000000 3400000 3300000 3200000\n"
-        "\t\t\t\t   3100000 3000000 2800000 2000000 1600000 1300000 1000000\n"
-        "\t\t\t\t   600000 300000>;\n"
-        "\tqcom,thermal-fcc-pps-cp\n"
-        "\t\t\t\t= <6000000 5500000 5000000 4500000 4100000 3900000 3500000\n"
-        "\t\t\t\t   3200000 3100000 2800000 2200000 1800000 1400000 1000000\n"
-        "\t\t\t\t   600000 300000>;",
-        "sweet-sdmmagpie.dtsi warm pm6150_charger thermal mitigation levels",
-    )
-
-    sweet_dtsi_path.write_text(dtsi, encoding="utf-8")
-
-
 def main() -> None:
     print("==> Applying upstream kernel source patches...")
     patch_zram_sysctl()
     patch_finasu()
     patch_smb5_charging()
     patch_step_chg_jeita()
-    patch_sweet_dtbo()
+    # Keep sweet-sdmmagpie.dtsi pm6150_charger thermal tables stock to match device DTBO.
     patch_ln8000_charger()
     patch_pd_policy_manager()
     patch_thermal_sched_cooling()

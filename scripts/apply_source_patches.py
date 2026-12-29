@@ -706,9 +706,11 @@ def patch_thermal_sched_cooling() -> None:
     )
     su = replace_once(
         su,
-        "\t\ttunables->response_time_ms = sugov_calc_freq_response_ms(policy);\n"
+        "\t\ttunables->response_time_ms =\n"
+        "\t\t\tDIV_ROUND_UP(sugov_calc_freq_response_ms(policy) * 6, 5);\n"
         "\t\tsugov_update_big_cluster_response_time(tunables->response_time_ms);",
-        "\t\ttunables->response_time_ms = (sugov_calc_freq_response_ms(policy) * 5) >> 2;\n"
+        "\t\ttunables->response_time_ms =\n"
+        "\t\t\tDIV_ROUND_UP(sugov_calc_freq_response_ms(policy) * 5, 4);\n"
         "\t\tsugov_update_big_cluster_response_time(tunables->response_time_ms);",
         "schedutil 1.25x calmer Little/Big response_time_ms",
     )

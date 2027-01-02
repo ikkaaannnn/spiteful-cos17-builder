@@ -2754,12 +2754,12 @@ def _patch_seccomp_reboot_compat(root: pathlib.Path) -> None:
 
 def patch_finasu() -> None:
     """Apply FinaSU Linux 4.14 compatibility and fs/exec.c preinit patches."""
-    patch_exec_preinit()
-
     finasu_root = pathlib.Path("FinaSU/kernel")
     if not finasu_root.is_dir():
         print("-> FinaSU/kernel not present; skipping FinaSU 4.14 compatibility patches")
         return
+
+    patch_exec_preinit()
 
     print("-> Patching FinaSU/kernel for Linux 4.14 (tbyool sm6150)...")
     _patch_seccomp_reboot_compat(finasu_root)

@@ -118,25 +118,24 @@ if [[ "${THINLTO}" == "false" ]]; then
     --enable LTO_NONE
 fi
 
-if [[ "${KERNEL_BRANCH}" == "staging-buildout" ]]; then
-  echo " -> Configuring FinaSU (SUSFS Inline + Dynamic Manager) and SuSFS v2.4.0..."
-  scripts/config --file "${CFG}" \
-    --enable KSU \
-    --disable KSU_HOOK_TRACEPOINT \
-    --enable KSU_HOOK_SUSFS_INLINE \
-    --enable KSU_DYNAMIC_MANAGER \
-    --enable KSU_SUSFS \
-    --enable KSU_SUSFS_SUS_PATH \
-    --enable KSU_SUSFS_SUS_MOUNT \
-    --enable KSU_SUSFS_SUS_KSTAT \
-    --enable KSU_SUSFS_SPOOF_UNAME \
-    --enable KSU_SUSFS_ENABLE_LOG \
-    --enable KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS \
-    --enable KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG \
-    --enable KSU_SUSFS_OPEN_REDIRECT \
-    --enable KSU_SUSFS_SUS_MAP \
-    --enable KSU_SUSFS_PRIORITY_UID_FILTER
-fi
+echo " -> Disabling KernelSU/FinaSU, SuSFS, and NoMount (non-root build)..."
+scripts/config --file "${CFG}" \
+  --disable KSU \
+  --disable KSU_HOOK_TRACEPOINT \
+  --disable KSU_HOOK_SUSFS_INLINE \
+  --disable KSU_DYNAMIC_MANAGER \
+  --disable KSU_SUSFS \
+  --disable KSU_SUSFS_SUS_PATH \
+  --disable KSU_SUSFS_SUS_MOUNT \
+  --disable KSU_SUSFS_SUS_KSTAT \
+  --disable KSU_SUSFS_SPOOF_UNAME \
+  --disable KSU_SUSFS_ENABLE_LOG \
+  --disable KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS \
+  --disable KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG \
+  --disable KSU_SUSFS_OPEN_REDIRECT \
+  --disable KSU_SUSFS_SUS_MAP \
+  --disable KSU_SUSFS_PRIORITY_UID_FILTER \
+  --disable NOMOUNT
 
 echo "==> Running make O=out olddefconfig..."
 make O=out olddefconfig
@@ -198,16 +197,14 @@ assert_cfg "CONFIG_USB_PD=y"
 assert_cfg "CONFIG_USB_PD_POLICY=y"
 assert_cfg "CONFIG_QPNP_USB_PDPHY=y"
 
-# Root / SuSFS / NoMount on staging-buildout
-if [[ "${KERNEL_BRANCH}" == "staging-buildout" ]]; then
-  assert_cfg "CONFIG_KSU=y"
-  assert_cfg "CONFIG_KSU_HOOK_SUSFS_INLINE=y"
-  assert_disabled "CONFIG_KSU_HOOK_TRACEPOINT"
-  assert_cfg "CONFIG_KSU_DYNAMIC_MANAGER=y"
-  assert_cfg "CONFIG_KSU_SUSFS=y"
-  assert_cfg "CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y"
-  assert_cfg "CONFIG_NOMOUNT=y"
-fi
+# Non-root verification: ensure KernelSU/FinaSU, SuSFS, and NoMount are disabled
+assert_disabled "CONFIG_KSU"
+assert_disabled "CONFIG_KSU_HOOK_TRACEPOINT"
+assert_disabled "CONFIG_KSU_HOOK_SUSFS_INLINE"
+assert_disabled "CONFIG_KSU_DYNAMIC_MANAGER"
+assert_disabled "CONFIG_KSU_SUSFS"
+assert_disabled "CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER"
+assert_disabled "CONFIG_NOMOUNT"
 
 # PSI / LMKD
 if [[ "${USE_PSI}" == "true" ]]; then

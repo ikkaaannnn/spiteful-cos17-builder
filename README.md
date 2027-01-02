@@ -1,12 +1,12 @@
-# Spiteful Kernel Builder for ColorOS 17 Port (`sweet` / `OP595DL1`)
+# Spiteful Kernel Builder for ColorOS 17 Port — Non-Root (`sweet` / `OP595DL1`)
 
-Repository ini menyiapkan build otomatis via **GitHub Actions (`ubuntu-latest`)** untuk meng-compile kernel [`tbyool/android_kernel_xiaomi_sm6150`](https://github.com/tbyool/android_kernel_xiaomi_sm6150) (default branch `staging-buildout`, dengan KernelSU diganti ke **FinaSU v2.0.4 + SuSFS v2.4.0 + NoMount**) agar kompatibel penuh dengan **ColorOS 17 Port** di Redmi Note 10 Pro (`sweet` / `OP595DL1`).
+Repository (branch `non-root`) ini menyiapkan build otomatis via **GitHub Actions (`ubuntu-latest`)** untuk meng-compile kernel [`tbyool/android_kernel_xiaomi_sm6150`](https://github.com/tbyool/android_kernel_xiaomi_sm6150) (default branch `staging-buildout`) dalam versi **Non-Root** (`CONFIG_KSU=n`, `CONFIG_KSU_SUSFS=n`, `CONFIG_NOMOUNT=n`) agar kompatibel penuh dengan **ColorOS 17 Port** di Redmi Note 10 Pro (`sweet` / `OP595DL1`).
 
 ## Penyesuaian Kompatibilitas ColorOS 17 Port
 
-1. **Menggunakan base AOSP (`staging-buildout`) bukan `MIUI-buildout`**
+1. **Menggunakan base AOSP (`staging-buildout`) dalam mode Non-Root**
    - Port ColorOS 17 di device Anda memakai vendor AOSP/LineageOS (`Redmi/sweet_global/...`, display HAL `vendor.qti.hardware.display.allocator-service`, fingerprint `android.hardware.biometrics.fingerprint-service.xiaomi`), serta kernel `VantomKernel_COS17` yang berjalan saat ini juga berbasis AOSP.
-   - Branch `staging-buildout` sudah membawa **EROFS + zip/xattr/security**, **F2FS compression/encryption/inlinecrypt**, **BinderFS**, **eBPF**, **BakaSU** (diganti oleh builder ke **FinaSU v2.0.4**), **SuSFS v2.4.0**, dan **NoMount**.
+   - Branch `staging-buildout` membawa **EROFS + zip/xattr/security**, **F2FS compression/encryption/inlinecrypt**, **BinderFS**, dan **eBPF**. Pada branch `non-root`, submodule/driver KernelSU dihapus serta **FinaSU/KernelSU, SuSFS, dan NoMount dinonaktifkan seluruhnya** (`CONFIG_KSU=n`, `CONFIG_KSU_SUSFS=n`, `CONFIG_NOMOUNT=n`).
 
 2. **Mengaktifkan `CONFIG_PSI=y` (dan menonaktifkan `CONFIG_ANDROID_SIMPLE_LMK`)**
    - Di kernel `tbyool`, `CONFIG_ANDROID_SIMPLE_LMK` memiliki dependency `depends on !PSI` sehingga `CONFIG_PSI` dimatikan.
@@ -51,21 +51,19 @@ Repository ini menyiapkan build otomatis via **GitHub Actions (`ubuntu-latest`)*
 2. Push folder ini dari PowerShell/Command Prompt:
 
 ```powershell
-cd d:\RedmiNote10Pro\spiteful-cos17-builder
+cd D:\AndroidTools\KernelBuild
 git remote add origin https://github.com/ikkaaannnn/spiteful-cos17-builder.git
-git push -u origin main
+git push -u origin non-root
 ```
 
-3. Setelah `git push`, workflow **`Build Spiteful Kernel for ColorOS 17`** akan otomatis berjalan (atau buka tab **Actions** → **Build Spiteful Kernel for ColorOS 17** → **Run workflow** untuk memilih opsi seperti `toolchain`, `use_psi`, `include_dtbo`, atau `create_release`).
-4. Setelah selesai (~8–12 menit), download artifact **`Shizuka_sweet_...zip`** (nama kernel: **`しずか`**) dari halaman run GitHub Actions.
+3. Setelah `git push`, workflow **`Build Spiteful Kernel for ColorOS 17 (Non-Root)`** akan otomatis berjalan (atau buka tab **Actions** → **Build Spiteful Kernel for ColorOS 17 (Non-Root)** → **Run workflow** untuk memilih opsi seperti `toolchain`, `use_psi`, `include_dtbo`, atau `create_release`).
+4. Setelah selesai (~8–12 menit), download artifact **`Shizuka_sweet_NonRoot_...zip`** (nama kernel: **`しずか`**) dari halaman run GitHub Actions.
 
 ---
 
-## Catatan Penting Saat Flashing & Migrasi Root
+## Catatan Penting Saat Flashing
 
 - **Backup `boot` terlebih dahulu** sebelum flashing (melalui OrangeFox/TWRP atau pastikan file `boot.img` cadangan aman).
 - Flash file zip hasil build melalui custom recovery (OrangeFox/TWRP).
-- **Migrasi Manager Root (SukiSU-Nova / BakaSU → FinaSU):**
-  - Branch `staging-buildout` upstream dari `tbyool` membawa **BakaSU**, lalu diganti otomatis oleh workflow builder menjadi [**FinaSU**](https://github.com/LyraVoid/FinaSU) (`v2.0.4`) dengan patch kompatibilitas Linux 4.14, hook preinit `fs/exec.c`, dan konfigurasi `CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y`.
-  - Setelah boot dengan kernel baru, install manager resmi **FinaSU** (`v2.0.4` dari release `LyraVoid/FinaSU`) dan cek status root serta modul **`/data/adb/modules/nomount`**.
-  - Jika terjadi kendala boot atau root tidak terdeteksi, restore kembali `boot.img` backup lewat recovery/fastboot.
+- Build ini bersifat **Non-Root** (tanpa KernelSU/FinaSU, SuSFS, maupun NoMount). Jika sebelumnya menggunakan root kernel/module, sesuaikan atau hapus modul yang bergantung pada root.
+- Jika terjadi kendala boot, restore kembali `boot.img` backup lewat recovery/fastboot.

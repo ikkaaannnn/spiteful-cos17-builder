@@ -1,10 +1,11 @@
-name: Build Spiteful Kernel for ColorOS 17
+name: Build Spiteful Kernel for ColorOS 17 (Non-Root)
 
 on:
   push:
     branches:
       - main
       - finasu
+      - non-root
   workflow_dispatch:
     inputs:
       kernel_branch:
@@ -88,27 +89,21 @@ jobs:
             bc build-essential bison flex zip unzip p7zip-full curl git wget \
             libssl-dev libelf-dev zstd lld python3 python-is-python3 cpio kmod xz-utils jq
 
-      - name: Clone tbyool sm6150 kernel and FinaSU source
+      - name: Clone tbyool sm6150 kernel (non-root)
         run: |
-          git clone --depth=1 --recurse-submodules --shallow-submodules \
+          git clone --depth=1 \
             -b "${KERNEL_BRANCH}" \
             https://github.com/tbyool/android_kernel_xiaomi_sm6150.git kernel
-          # Replace bundled BakaSU submodule with FinaSU (pinned to v2.0.4)
+          # Strip any bundled KernelSU submodule/driver for clean non-root build
           rm -rf kernel/KernelSU kernel/drivers/kernelsu kernel/.git/modules/KernelSU
           if [ -f kernel/.gitmodules ]; then
             sed -i '/\[submodule "KernelSU"\]/,+2d' kernel/.gitmodules
           fi
-          git clone --branch v2.0.4 https://github.com/LyraVoid/FinaSU.git kernel/FinaSU
-          git -C kernel/FinaSU checkout -B master v2.0.4
-          (cd kernel && bash FinaSU/kernel/setup.sh --dir "$PWD/FinaSU")
-          readlink -f kernel/drivers/kernelsu
           SHORT_SHA=$(git -C kernel rev-parse --short=8 HEAD)
-          FINASU_SHA=$(git -C kernel/FinaSU rev-parse --short=8 HEAD)
           BUILD_DATE=$(date -u '+%Y%m%d-%H%M')
           echo "SHORT_SHA=${SHORT_SHA}" >> "$GITHUB_ENV"
-          echo "FINASU_SHA=${FINASU_SHA}" >> "$GITHUB_ENV"
           echo "BUILD_DATE=${BUILD_DATE}" >> "$GITHUB_ENV"
-          echo "Kernel commit: ${SHORT_SHA} (branch: ${KERNEL_BRANCH}), FinaSU: v2.0.4 (${FINASU_SHA})"
+          echo "Kernel commit: ${SHORT_SHA} (branch: ${KERNEL_BRANCH}, mode: non-root)"
 
       - name: Download Clang toolchain
         run: |
@@ -154,8 +149,7 @@ jobs:
         run: |
           python3 "${GITHUB_WORKSPACE}/scripts/apply_source_patches.py"
           git diff --stat
-          git diff -- drivers/power/supply/ drivers/input/touchscreen/ drivers/block/zram/zram_drv.c kernel/sched/cpufreq_schedutil.c include/linux/sched/cpufreq.h arch/arm64/boot/dts/qcom/sdmmagpie.dtsi arch/arm64/boot/dts/qcom/sdmmagpie-gpu.dtsi arch/arm64/boot/dts/qcom/sdmmagpie-thermal.dtsi arch/arm64/boot/dts/qcom/xiaomi/sweet/sweet-sdmmagpie.dtsi include/linux/tick.h kernel/time/tick-internal.h kernel/rcu/tree_plugin.h include/trace/events/sched.h drivers/media/platform/msm/vidc/msm_vidc_debug.c drivers/base/power/boeffla_wl_blocker.h || true
-          if [ -d FinaSU ]; then git -C FinaSU diff --stat || true; git -C FinaSU diff || true; fi
+          git diff -- drivers/power/supply/ drivers/input/touchscreen/ drivers/block/zram/zram_drv.c kernel/sched/cpufreq_schedutil.c include/linux/sched/cpufreq.h arch/arm64/boot/dts/qcom/sdmmagpie.dtsi arch/arm64/boot/dts/qcom/sdmmagpie-gpu.dtsi arch/arm64/boot/dts/qcom/sdmmagpie-thermal.dtsi arch/arm64/boot/dts/qcom/xiaomi/sweet/sweet-sdmmagpie.dtsi include/linux/tick.h kernel/time/tick-internal.h kernel/rcu/tree_plugin.h include/trace/events/sched.h drivers/media/platform/msm/vidc/msm_vidc_debug.c drivers/base/power/boeffla_wl_blocker.h drivers/Kconfig drivers/Makefile || true
           make O=out sweet_defconfig
           bash "${GITHUB_WORKSPACE}/scripts/apply_cos17_patches.sh"
           make O=out headers_install
@@ -164,11 +158,7 @@ jobs:
         working-directory: kernel
         run: |
           set -o pipefail
-          if ! make -j"$(nproc --all)" O=out \
-            KSU_EXPECTED_SIZE2=0x02cc \
-            KSU_EXPECTED_HASH2=2d89b50aaf1db013c2b6738f973f48b62ea21a3a8d7216bfec3521065d448458 \
-            KSU_SECOND_SIGNATURE_RELEASE=1 \
-            KSU_REQUIRE_PREINIT=1 2>&1 | tee "${GITHUB_WORKSPACE}/build.log"; then
+          if ! make -j"$(nproc --all)" O=out 2>&1 | tee "${GITHUB_WORKSPACE}/build.log"; then
             echo "=== COMPILER ERRORS SUMMARY ==="
             grep -nE "(^| )error:|fatal error:|undefined reference" "${GITHUB_WORKSPACE}/build.log" | head -n 60 || true
             exit 1
@@ -207,11 +197,11 @@ jobs:
           find AnyKernel3 -type f -name "*.sh" -exec sed -i '1s|^#!/sbin/sh|#!/system/bin/sh|' {} + || true
 
           if [ "${KERNEL_BRANCH}" = "staging-buildout" ]; then
-            KSTR="しずか (tbyool ${SHORT_SHA} | FinaSU + SuSFS v2.4.0 + NoMount)"
-            ZIP_NAME="Shizuka_sweet_FinaSU_SuSFS_NoMount_${BUILD_DATE}_${SHORT_SHA}.zip"
+            KSTR="しずか (tbyool ${SHORT_SHA} | Non-Root)"
+            ZIP_NAME="Shizuka_sweet_NonRoot_${BUILD_DATE}_${SHORT_SHA}.zip"
           else
-            KSTR="しずか (tbyool ${KERNEL_BRANCH} ${SHORT_SHA})"
-            ZIP_NAME="Shizuka_sweet_${KERNEL_BRANCH//\//_}_${BUILD_DATE}_${SHORT_SHA}.zip"
+            KSTR="しずか (tbyool ${KERNEL_BRANCH} ${SHORT_SHA} | Non-Root)"
+            ZIP_NAME="Shizuka_sweet_NonRoot_${KERNEL_BRANCH//\//_}_${BUILD_DATE}_${SHORT_SHA}.zip"
           fi
 
           cp "${GITHUB_WORKSPACE}/anykernel/anykernel.sh" AnyKernel3/anykernel.sh
@@ -234,7 +224,9 @@ jobs:
             echo "kernel_repo=https://github.com/tbyool/android_kernel_xiaomi_sm6150.git"
             echo "kernel_branch=${KERNEL_BRANCH}"
             echo "kernel_commit=${SHORT_SHA}"
-            echo "finasu_version=v2.0.4 (${FINASU_SHA})"
+            echo "root_mode=non-root"
+            echo "susfs=disabled"
+            echo "nomount=disabled"
             echo "kernel_release=$(cat kernel/out/include/config/kernel.release 2>/dev/null || echo unknown)"
             echo "clang_version=$("${CLANG_DIR}/bin/clang" --version | head -n 1)"
             echo "use_psi=${USE_PSI}"
@@ -267,8 +259,8 @@ jobs:
         if: ${{ env.CREATE_RELEASE == 'true' }}
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: shizuka-${{ env.BUILD_DATE }}-${{ env.SHORT_SHA }}
-          name: しずか (${{ env.SHORT_SHA }})
+          tag_name: shizuka-nonroot-${{ env.BUILD_DATE }}-${{ env.SHORT_SHA }}
+          name: しずか Non-Root (${{ env.SHORT_SHA }})
           body_path: release_out/build_info.txt
           files: |
             release_out/${{ env.ZIP_NAME }}

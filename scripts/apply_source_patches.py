@@ -9,7 +9,19 @@ _SCRIPT_DIR = str(pathlib.Path(__file__).resolve().parent)
 if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
 
-from finasu_compat import patch_finasu
+
+def strip_kernelsu_kbuild() -> None:
+    """Remove references to drivers/kernelsu from drivers/Kconfig and drivers/Makefile."""
+    for path_str in ("drivers/Kconfig", "drivers/Makefile"):
+        path = pathlib.Path(path_str)
+        if not path.is_file():
+            continue
+        lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+        filtered = [line for line in lines if "kernelsu" not in line.lower()]
+        removed = len(lines) - len(filtered)
+        if removed:
+            path.write_text("".join(filtered), encoding="utf-8")
+            print(f"   - {path_str}: removed {removed} kernelsu line(s)")
 
 
 def replace_once(text: str, old: str, new: str, label: str) -> str:
@@ -1133,17 +1145,25 @@ def patch_device_kernel_bugs() -> None:
     print("-> Patching live device kernel bugs...")
 
     # 1. Fix power_supply main driver reporting health property: -22 (-EINVAL)
-    psy_path = pathlib.Path("drivers/power/supply/power_supply_core.c")
-    if psy_path.is_file():
-        psy = psy_path.read_text(encoding="utf-8")
-        psy_patched = re.sub(
-            r'dev_err\s*\(\s*&psy->dev\s*,\s*"driver failed to report [`\']%s[\`] property: %d\\n"\s*,\s*power_supply_property_name\(psp\)\s*,\s*ret\s*\);',
-            'if (psp == POWER_SUPPLY_PROP_HEALTH && psy->desc && psy->desc->name && !strcmp(psy->desc->name, "main")) return sprintf(buf, "%s\\n", "Good");\n\t\tdev_dbg(&psy->dev, "driver failed to report `%s\' property: %d\\n", power_supply_property_name(psp), ret);',
-            psy,
-        )
-        if psy_patched != psy:
-            psy_path.write_text(psy_patched, encoding="utf-8")
-            print("   - Patched drivers/power/supply/power_supply_core.c (fallback HEALTH to Good and dev_err to dev_dbg)")
+    psy_sysfs = pathlib.Path("drivers/power/supply/power_supply_sysfs.c")
+    if psy_sysfs.is_file():
+        psy = psy_sysfs.read_text(encoding="utf-8")
+        if "power_supply_show_property" in psy:
+            psy_patched, count = re.subn(
+                r'dev_err\s*\(\s*&psy->dev\s*,\s*"driver failed to report [`\']%s[`\'] property: %d\\n"\s*,\s*power_supply_property_name\(psp\)\s*,\s*ret\s*\);',
+                'if (psp == POWER_SUPPLY_PROP_HEALTH && psy->desc && psy->desc->name && !strcmp(psy->desc->name, "main")) return sprintf(buf, "%s\\n", "Good");\n\t\tdev_dbg(&psy->dev, "driver failed to report `%s\' property: %d\\n", power_supply_property_name(psp), ret);',
+                psy,
+                count=1,
+            )
+            if count:
+                psy_sysfs.write_text(psy_patched, encoding="utf-8")
+                print("   - Patched drivers/power/supply/power_supply_sysfs.c (fallback HEALTH to Good and dev_err to dev_dbg)")
+            else:
+                print("   - drivers/power/supply/power_supply_sysfs.c: target dev_err pattern not found; skipping")
+        else:
+            print("   - drivers/power/supply/power_supply_sysfs.c: power_supply_show_property not found; skipping")
+    else:
+        print("   - drivers/power/supply/power_supply_sysfs.c not present; skipping")
 
     # 2. Silence high-frequency NQ-NCI NFC I2C error log spam
     for nq_file in pathlib.Path("drivers").rglob("nq-nci.c"):
@@ -2228,7 +2248,8 @@ def patch_step_chg_jeita() -> None:
 def main() -> None:
     print("==> Applying upstream kernel source patches...")
     patch_zram_sysctl()
-    patch_finasu()
+    strip_kernelsu_kbuild()
+    print("-> Non-root build: skipping FinaSU/SuSFS compat patches.")
     patch_smb5_charging()
     patch_step_chg_jeita()
     # Keep sweet-sdmmagpie.dtsi pm6150_charger thermal tables stock to match device DTBO.

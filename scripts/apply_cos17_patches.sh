@@ -7,7 +7,7 @@ set -euo pipefail
 
 USE_PSI="${USE_PSI:-true}"
 ZRAM_LZ4_DEFAULT="${ZRAM_LZ4_DEFAULT:-true}"
-LOCALVERSION_TAG="${LOCALVERSION_TAG:--しずか}"
+LOCALVERSION_TAG="${LOCALVERSION_TAG:--Nagomi}"
 THINLTO="${THINLTO:-true}"
 KERNEL_BRANCH="${KERNEL_BRANCH:-staging-buildout}"
 

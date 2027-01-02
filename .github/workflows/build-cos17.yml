@@ -57,8 +57,8 @@ jobs:
       THINLTO: ${{ inputs.thinlto != '' && inputs.thinlto || 'true' }}
       CREATE_RELEASE: ${{ inputs.create_release != '' && inputs.create_release || 'false' }}
       ZRAM_LZ4_DEFAULT: "true"
-      LOCALVERSION_TAG: "-しずか"
-      KBUILD_BUILD_USER: "shizuka"
+      LOCALVERSION_TAG: "-Nagomi"
+      KBUILD_BUILD_USER: "nagomi"
       KBUILD_BUILD_HOST: "sweet"
       ARCH: "arm64"
       SUBARCH: "arm64"
@@ -199,11 +199,11 @@ jobs:
           find AnyKernel3 -type f -name "*.sh" -exec sed -i '1s|^#!/sbin/sh|#!/system/bin/sh|' {} + || true
 
           if [ "${KERNEL_BRANCH}" = "staging-buildout" ]; then
-            KSTR="しずか (tbyool ${SHORT_SHA} | Non-Root)"
-            ZIP_NAME="Shizuka_sweet_NonRoot_${BUILD_DATE}_${SHORT_SHA}.zip"
+            KSTR="Nagomi (tbyool ${SHORT_SHA} | Non-Root)"
+            ZIP_NAME="Nagomi_sweet_NonRoot_${BUILD_DATE}_${SHORT_SHA}.zip"
           else
-            KSTR="しずか (tbyool ${KERNEL_BRANCH} ${SHORT_SHA} | Non-Root)"
-            ZIP_NAME="Shizuka_sweet_NonRoot_${KERNEL_BRANCH//\//_}_${BUILD_DATE}_${SHORT_SHA}.zip"
+            KSTR="Nagomi (tbyool ${KERNEL_BRANCH} ${SHORT_SHA} | Non-Root)"
+            ZIP_NAME="Nagomi_sweet_NonRoot_${KERNEL_BRANCH//\//_}_${BUILD_DATE}_${SHORT_SHA}.zip"
           fi
 
           cp "${GITHUB_WORKSPACE}/anykernel/anykernel.sh" AnyKernel3/anykernel.sh
@@ -261,8 +261,8 @@ jobs:
         if: ${{ env.CREATE_RELEASE == 'true' }}
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: shizuka-nonroot-${{ env.BUILD_DATE }}-${{ env.SHORT_SHA }}
-          name: しずか Non-Root (${{ env.SHORT_SHA }})
+          tag_name: nagomi-nonroot-${{ env.BUILD_DATE }}-${{ env.SHORT_SHA }}
+          name: Nagomi Non-Root (${{ env.SHORT_SHA }})
           body_path: release_out/build_info.txt
           files: |
             release_out/${{ env.ZIP_NAME }}

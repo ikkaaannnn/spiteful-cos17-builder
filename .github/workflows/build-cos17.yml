@@ -94,10 +94,12 @@ jobs:
           git clone --depth=1 \
             -b "${KERNEL_BRANCH}" \
             https://github.com/tbyool/android_kernel_xiaomi_sm6150.git kernel
-          # Strip any bundled KernelSU submodule/driver for clean non-root build
-          rm -rf kernel/KernelSU kernel/drivers/kernelsu kernel/.git/modules/KernelSU
+          # Strip any bundled KernelSU / NoMount submodules & symlinks for clean non-root build
+          rm -rf kernel/KernelSU kernel/drivers/kernelsu kernel/.git/modules/KernelSU \
+                 kernel/NoMount kernel/fs/nomount kernel/.git/modules/NoMount
           if [ -f kernel/.gitmodules ]; then
             sed -i '/\[submodule "KernelSU"\]/,+2d' kernel/.gitmodules
+            sed -i '/\[submodule "NoMount"\]/,+2d' kernel/.gitmodules
           fi
           SHORT_SHA=$(git -C kernel rev-parse --short=8 HEAD)
           BUILD_DATE=$(date -u '+%Y%m%d-%H%M')
@@ -149,7 +151,7 @@ jobs:
         run: |
           python3 "${GITHUB_WORKSPACE}/scripts/apply_source_patches.py"
           git diff --stat
-          git diff -- drivers/power/supply/ drivers/input/touchscreen/ drivers/block/zram/zram_drv.c kernel/sched/cpufreq_schedutil.c include/linux/sched/cpufreq.h arch/arm64/boot/dts/qcom/sdmmagpie.dtsi arch/arm64/boot/dts/qcom/sdmmagpie-gpu.dtsi arch/arm64/boot/dts/qcom/sdmmagpie-thermal.dtsi arch/arm64/boot/dts/qcom/xiaomi/sweet/sweet-sdmmagpie.dtsi include/linux/tick.h kernel/time/tick-internal.h kernel/rcu/tree_plugin.h include/trace/events/sched.h drivers/media/platform/msm/vidc/msm_vidc_debug.c drivers/base/power/boeffla_wl_blocker.h drivers/Kconfig drivers/Makefile || true
+          git diff -- drivers/power/supply/ drivers/input/touchscreen/ drivers/block/zram/zram_drv.c kernel/sched/cpufreq_schedutil.c include/linux/sched/cpufreq.h arch/arm64/boot/dts/qcom/sdmmagpie.dtsi arch/arm64/boot/dts/qcom/sdmmagpie-gpu.dtsi arch/arm64/boot/dts/qcom/sdmmagpie-thermal.dtsi arch/arm64/boot/dts/qcom/xiaomi/sweet/sweet-sdmmagpie.dtsi include/linux/tick.h kernel/time/tick-internal.h kernel/rcu/tree_plugin.h include/trace/events/sched.h drivers/media/platform/msm/vidc/msm_vidc_debug.c drivers/base/power/boeffla_wl_blocker.h drivers/Kconfig drivers/Makefile fs/Kconfig fs/Makefile security/selinux/hooks.c || true
           make O=out sweet_defconfig
           bash "${GITHUB_WORKSPACE}/scripts/apply_cos17_patches.sh"
           make O=out headers_install

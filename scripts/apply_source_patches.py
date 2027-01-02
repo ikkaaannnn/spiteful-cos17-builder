@@ -10,18 +10,69 @@ if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
 
 
-def strip_kernelsu_kbuild() -> None:
-    """Remove references to drivers/kernelsu from drivers/Kconfig and drivers/Makefile."""
-    for path_str in ("drivers/Kconfig", "drivers/Makefile"):
+def strip_root_kbuild() -> None:
+    """Remove KernelSU and NoMount references from Kconfig/Makefile for non-root builds."""
+    targets = (
+        ("drivers/Kconfig", ("kernelsu",)),
+        ("drivers/Makefile", ("kernelsu",)),
+        ("fs/Kconfig", ("nomount",)),
+        ("fs/Makefile", ("nomount",)),
+    )
+    for path_str, tokens in targets:
         path = pathlib.Path(path_str)
         if not path.is_file():
             continue
         lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
-        filtered = [line for line in lines if "kernelsu" not in line.lower()]
+        filtered = [
+            line for line in lines
+            if not any(tok in line.lower() for tok in tokens)
+        ]
         removed = len(lines) - len(filtered)
         if removed:
             path.write_text("".join(filtered), encoding="utf-8")
-            print(f"   - {path_str}: removed {removed} kernelsu line(s)")
+            print(f"   - {path_str}: removed {removed} root/nomount line(s)")
+
+    # Guard the unguarded KernelSU init->u:r:su:s0 NNP bypass in security/selinux/hooks.c
+    selinux_hooks = pathlib.Path("security/selinux/hooks.c")
+    if selinux_hooks.is_file():
+        text = selinux_hooks.read_text(encoding="utf-8")
+        old_decls = (
+            "\tstatic u32 ksu_sid;\n"
+            "\tchar *secdata;\n"
+            "\tint nnp = (bprm->unsafe & LSM_UNSAFE_NO_NEW_PRIVS);\n"
+            "\tint nosuid = !mnt_may_suid(bprm->file->f_path.mnt);\n"
+            "\tint rc,error;\n"
+            "\tu32 seclen;\n"
+        )
+        new_decls = (
+            "#ifdef CONFIG_KSU\n"
+            "\tstatic u32 ksu_sid;\n"
+            "\tchar *secdata;\n"
+            "\tint error;\n"
+            "\tu32 seclen;\n"
+            "#endif\n"
+            "\tint nnp = (bprm->unsafe & LSM_UNSAFE_NO_NEW_PRIVS);\n"
+            "\tint nosuid = !mnt_may_suid(bprm->file->f_path.mnt);\n"
+            "\tint rc;\n"
+        )
+        old_block = (
+            "\tif(!ksu_sid){\n"
+            "\t\tsecurity_secctx_to_secid(\"u:r:su:s0\", strlen(\"u:r:su:s0\"), &ksu_sid);\n"
+            "\t}\n"
+            "\terror = security_secid_to_secctx(old_tsec->sid, &secdata, &seclen);\n"
+            "\tif (!error) {\n"
+            "\t\trc = strcmp(\"u:r:init:s0\",secdata);\n"
+            "\t\tsecurity_release_secctx(secdata, seclen);\n"
+            "\t\tif(rc == 0 && new_tsec->sid == ksu_sid){\n"
+            "\t\t\treturn 0;\n"
+            "\t\t}\n"
+            "\t}\n"
+        )
+        new_block = "#ifdef CONFIG_KSU\n" + old_block + "#endif\n"
+        if new_decls not in text and old_decls in text and old_block in text:
+            text = text.replace(old_decls, new_decls, 1).replace(old_block, new_block, 1)
+            selinux_hooks.write_text(text, encoding="utf-8")
+            print("   - security/selinux/hooks.c: guarded ksu_sid NNP bypass with #ifdef CONFIG_KSU")
 
 
 def replace_once(text: str, old: str, new: str, label: str) -> str:
@@ -1148,20 +1199,29 @@ def patch_device_kernel_bugs() -> None:
     psy_sysfs = pathlib.Path("drivers/power/supply/power_supply_sysfs.c")
     if psy_sysfs.is_file():
         psy = psy_sysfs.read_text(encoding="utf-8")
-        if "power_supply_show_property" in psy:
-            psy_patched, count = re.subn(
-                r'dev_err\s*\(\s*&psy->dev\s*,\s*"driver failed to report [`\']%s[`\'] property: %d\\n"\s*,\s*power_supply_property_name\(psp\)\s*,\s*ret\s*\);',
-                'if (psp == POWER_SUPPLY_PROP_HEALTH && psy->desc && psy->desc->name && !strcmp(psy->desc->name, "main")) return sprintf(buf, "%s\\n", "Good");\n\t\tdev_dbg(&psy->dev, "driver failed to report `%s\' property: %d\\n", power_supply_property_name(psp), ret);',
-                psy,
-                count=1,
-            )
-            if count:
-                psy_sysfs.write_text(psy_patched, encoding="utf-8")
-                print("   - Patched drivers/power/supply/power_supply_sysfs.c (fallback HEALTH to Good and dev_err to dev_dbg)")
-            else:
-                print("   - drivers/power/supply/power_supply_sysfs.c: target dev_err pattern not found; skipping")
+        old_psy = (
+            '\t\t\telse if (ret != -ENODEV && ret != -EAGAIN)\n'
+            '\t\t\t\tdev_err_ratelimited(dev,\n'
+            '\t\t\t\t\t"driver failed to report `%s\' property: %zd\\n",\n'
+            '\t\t\t\t\tattr->attr.name, ret);'
+        )
+        new_psy = (
+            '\t\t\telse if (ret != -ENODEV && ret != -EAGAIN) {\n'
+            '\t\t\t\tif (off == POWER_SUPPLY_PROP_HEALTH && psy->desc &&\n'
+            '\t\t\t\t    psy->desc->name && !strcmp(psy->desc->name, "main"))\n'
+            '\t\t\t\t\treturn sprintf(buf, "%s\\n", "Good");\n'
+            '\t\t\t\tdev_dbg_ratelimited(dev,\n'
+            '\t\t\t\t\t"driver failed to report `%s\' property: %zd\\n",\n'
+            '\t\t\t\t\tattr->attr.name, ret);\n'
+            '\t\t\t}'
+        )
+        if new_psy in psy:
+            print("   - drivers/power/supply/power_supply_sysfs.c: already patched; skipping")
+        elif old_psy in psy and "power_supply_show_property" in psy:
+            psy_sysfs.write_text(psy.replace(old_psy, new_psy, 1), encoding="utf-8")
+            print("   - Patched drivers/power/supply/power_supply_sysfs.c (fallback HEALTH to Good and dev_err_ratelimited to dev_dbg_ratelimited)")
         else:
-            print("   - drivers/power/supply/power_supply_sysfs.c: power_supply_show_property not found; skipping")
+            print("   - drivers/power/supply/power_supply_sysfs.c: target dev_err_ratelimited pattern not found; skipping")
     else:
         print("   - drivers/power/supply/power_supply_sysfs.c not present; skipping")
 
@@ -2248,7 +2308,7 @@ def patch_step_chg_jeita() -> None:
 def main() -> None:
     print("==> Applying upstream kernel source patches...")
     patch_zram_sysctl()
-    strip_kernelsu_kbuild()
+    strip_root_kbuild()
     print("-> Non-root build: skipping FinaSU/SuSFS compat patches.")
     patch_smb5_charging()
     patch_step_chg_jeita()

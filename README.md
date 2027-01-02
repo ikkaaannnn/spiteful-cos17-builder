@@ -6,7 +6,7 @@ Repository (branch `non-root`) ini menyiapkan build otomatis via **GitHub Action
 
 1. **Menggunakan base AOSP (`staging-buildout`) dalam mode Non-Root**
    - Port ColorOS 17 di device Anda memakai vendor AOSP/LineageOS (`Redmi/sweet_global/...`, display HAL `vendor.qti.hardware.display.allocator-service`, fingerprint `android.hardware.biometrics.fingerprint-service.xiaomi`), serta kernel `VantomKernel_COS17` yang berjalan saat ini juga berbasis AOSP.
-   - Branch `staging-buildout` membawa **EROFS + zip/xattr/security**, **F2FS compression/encryption/inlinecrypt**, **BinderFS**, dan **eBPF**. Pada branch `non-root`, submodule/driver KernelSU dihapus serta **FinaSU/KernelSU, SuSFS, dan NoMount dinonaktifkan seluruhnya** (`CONFIG_KSU=n`, `CONFIG_KSU_SUSFS=n`, `CONFIG_NOMOUNT=n`).
+   - Branch `staging-buildout` membawa **EROFS + zip/xattr/security**, **F2FS compression/encryption/inlinecrypt**, **BinderFS**, **eBPF + JIT**, dan **Cgroup Freezer** (`cached_apps_freezer`). Terverifikasi pada build live **`CPH2581_17.0.2.300(EX01)`** (Android 17 SDK 37, vendor `V14.0.9.0.TKFMIXM`, panel `dsi_k6_38_0c_0a_fhd_dsc_video_display`, touch `goodix_ts`, baterai `K6_sunwoda_5020mah`, 13 partisi logis `erofs`, `/data` `f2fs` `inlinecrypt`+`lz4`). Pada branch `non-root`, submodule/driver KernelSU dihapus serta **FinaSU/KernelSU, SuSFS, dan NoMount dinonaktifkan seluruhnya** (`CONFIG_KSU=n`, `CONFIG_KSU_SUSFS=n`, `CONFIG_NOMOUNT=n`).
 
 2. **Mengaktifkan `CONFIG_PSI=y` (dan menonaktifkan `CONFIG_ANDROID_SIMPLE_LMK`)**
    - Di kernel `tbyool`, `CONFIG_ANDROID_SIMPLE_LMK` memiliki dependency `depends on !PSI` sehingga `CONFIG_PSI` dimatikan.

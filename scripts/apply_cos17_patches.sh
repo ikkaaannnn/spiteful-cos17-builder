@@ -177,13 +177,18 @@ assert_cfg "CONFIG_FS_ENCRYPTION_INLINE_CRYPT=y"
 assert_cfg "CONFIG_DM_DEFAULT_KEY=y"
 assert_cfg "CONFIG_OVERLAY_FS=y"
 
-# Android 17 framework / Binder / eBPF / ART / SELinux
+# Android 17 framework / Binder / eBPF / Freezer / ART / SELinux
 assert_cfg "CONFIG_ANDROID_BINDER_IPC=y"
 assert_cfg "CONFIG_ANDROID_BINDERFS=y"
 assert_cfg "CONFIG_BPF_SYSCALL=y"
 assert_cfg "CONFIG_CGROUP_BPF=y"
+assert_cfg "CONFIG_BPF_JIT=y"
+assert_cfg "CONFIG_BPF_JIT_ALWAYS_ON=y"
+assert_cfg "CONFIG_CGROUP_FREEZER=y"
+assert_cfg "CONFIG_FREEZER=y"
 assert_cfg "CONFIG_USERFAULTFD=y"
 assert_cfg "CONFIG_SECURITY_SELINUX=y"
+assert_cfg "CONFIG_ZRAM=y"
 
 # Battery, fuel gauge, charge pump, DS28E16 auth, and USB PD stack matching current sweet ROM
 assert_cfg "CONFIG_OF_BATTERYDATA=y"
